@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+BIN_DIR="${HOME}/.local/bin"
+STATE_DIR="${HOME}/.local/state/omarchy-remote"
+CONFIG_DIR="${HOME}/.config/omarchy-remote"
+SYSTEMD_DIR="${HOME}/.config/systemd/user"
+DAEMON_BIN="${BIN_DIR}/omarchy-remoted"
+UNIT_FILE="${SYSTEMD_DIR}/omarchy-remoted.service"
+
+mkdir -p -m 755 "${BIN_DIR}" "${SYSTEMD_DIR}"
+mkdir -p -m 700 "${STATE_DIR}"
+mkdir -p -m 700 "${CONFIG_DIR}"
+
+echo "==> Checking runtime dependencies"
+for cmd in opentunnel hyprctl wpctl playerctl brightnessctl wl-copy hyprlock; do
+  if command -v "${cmd}" >/dev/null 2>&1; then
+    echo "  [ok] ${cmd}"
+  else
+    if [[ "${cmd}" == "opentunnel" ]]; then
+      echo "  [missing] opentunnel (install with: yay -S opentunnel-bin)"
+    else
+      echo "  [missing] ${cmd} (optional)"
+    fi
+  fi
+done
+
+if [[ -f "${REPO_DIR}/build/omarchy-remoted" ]]; then
+  echo "==> Installing prebuilt omarchy-remoted to ${DAEMON_BIN}"
+  install -m 755 "${REPO_DIR}/build/omarchy-remoted" "${DAEMON_BIN}"
+elif [[ -x "${REPO_DIR}/tools/blood.sh" && -f "${REPO_DIR}/blood/workspace.blood" ]]; then
+  echo "==> Building omarchy-remoted via tools/blood.sh"
+  mkdir -p "${REPO_DIR}/build"
+  (cd "${REPO_DIR}/blood" && "${REPO_DIR}/tools/blood.sh" build remote_daemon.main -o "${REPO_DIR}/build/omarchy-remoted")
+  install -m 755 "${REPO_DIR}/build/omarchy-remoted" "${DAEMON_BIN}"
+else
+  echo "==> Skipping daemon build (no build/omarchy-remoted or tools/blood.sh found yet)"
+fi
+
+echo "==> Writing systemd user unit: ${UNIT_FILE}"
+cat > "${UNIT_FILE}" <<EOF
+[Unit]
+Description=Omarchy Remote daemon
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=${DAEMON_BIN}
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
+EOF
+
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl --user daemon-reload || true
+  echo "  Enable with: systemctl --user enable --now omarchy-remoted.service"
+fi
+
+echo ""
+echo "==> Optional: non-root /dev/uinput access for smooth mouse/keyboard"
+echo "  Run once as root if /dev/uinput is not writable by your user:"
+echo "    echo 'KERNEL==\"uinput\", GROUP=\"input\", MODE=\"0660\", OPTIONS+=\"static_node=uinput\"' | sudo tee /etc/udev/rules.d/99-omarchy-uinput.rules"
+echo "    sudo udevadm control --reload-rules && sudo udevadm trigger /dev/uinput"
+echo "    sudo usermod -aG input \"\$USER\"  # log out and back in"
+
+echo ""
+echo "==> Keybinding fragment (${REPO_DIR}/bindings.lua.fragment):"
+cat "${REPO_DIR}/bindings.lua.fragment"

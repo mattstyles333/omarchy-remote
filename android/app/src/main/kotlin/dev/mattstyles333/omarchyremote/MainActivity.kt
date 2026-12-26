@@ -1,0 +1,344 @@
+package dev.mattstyles333.omarchyremote
+
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.graphics.Color
+import android.os.Bundle
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.widget.TextView
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.floatOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import org.bloodlang.ui.BloodView
+import java.time.LocalTime
+import kotlin.math.abs
+
+/**
+ * Thin Android host for the Blood `libremote.so` UI.
+ * Handles lifecycle, OkHttp/WS transport, QR scanning, clipboard, haptics, and multi-finger trackpad gestures.
+ */
+class MainActivity : Activity() {
+    private val json = Json { ignoreUnknownKeys = true }
+    private lateinit var prefs: Prefs
+    private lateinit var remote: RemoteClient
+    private var bloodView: BloodView? = null
+
+    // Multi-finger trackpad state
+    private var multiActive = false
+    private var multiMaxPointers = 0
+    private var multiMoved = false
+    private var multiStartX = 0f
+    private var multiStartY = 0f
+    private var multiLastX = 0f
+    private var multiLastY = 0f
+    private var multiSwipeSent = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.setDecorFitsSystemWindows(false)
+        prefs = Prefs(this)
+        Bridge.activity = this
+
+        remote = RemoteClient(
+            prefs = prefs,
+            onConn = { connObj -> postJson(Bridge.SLICE_CONN, connObj.toString()) },
+            onState = { stateJson -> postJson(Bridge.SLICE_STATE, stateJson) },
+            onClipboard = { text ->
+                postJson(
+                    Bridge.SLICE_CLIPBOARD,
+                    buildJsonObject { put("text", text) }.toString(),
+                )
+                if (remote.consumePendingClipPull()) {
+                    copyToAndroidClipboard(text)
+                }
+            },
+        )
+
+        val libOk = try {
+            System.loadLibrary("remote")
+            true
+        } catch (_: UnsatisfiedLinkError) {
+            false
+        }
+        Bridge.loaded = libOk
+
+        if (libOk) {
+            val view = BloodView(this)
+            bloodView = view
+            setContentView(view)
+        } else {
+            setContentView(
+                TextView(this).apply {
+                    text = "Omarchy Remote UI library (libremote.so) is not bundled in this build."
+                    setTextColor(Color.parseColor("#F0F2F7"))
+                    setBackgroundColor(Color.parseColor("#0A0A0D"))
+                    gravity = Gravity.CENTER
+                    setPadding(48, 48, 48, 48)
+                },
+            )
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Bridge.activity = this
+        pushPrefs()
+        remote.pushCurrentConn()
+        if (prefs.isPaired) {
+            remote.connect()
+        }
+    }
+
+    override fun onDestroy() {
+        if (Bridge.activity === this) Bridge.activity = null
+        remote.shutdown()
+        super.onDestroy()
+    }
+
+    @Deprecated("Using startActivityForResult to stay free of extra fragments/compat dependencies.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_QR_SCAN && resultCode == RESULT_OK && data != null) {
+            val url = data.getStringExtra(QrScannerActivity.EXTRA_URL).orEmpty()
+            val code = data.getStringExtra(QrScannerActivity.EXTRA_CODE).orEmpty()
+            if (url.isNotBlank() && code.isNotBlank()) {
+                remote.pair(url, code)
+            }
+        }
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        val view = bloodView ?: return super.dispatchTouchEvent(ev)
+        val density = resources.displayMetrics.density
+
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                if (ev.pointerCount >= 2 && isInsideTrackpad(ev, density)) {
+                    val cx = avgX(ev)
+                    val cy = avgY(ev)
+                    if (!multiActive) {
+                        multiActive = true
+                        multiMoved = false
+                        multiSwipeSent = false
+                        multiStartX = cx
+                        multiStartY = cy
+                        multiLastX = cx
+                        multiLastY = cy
+                        // Cancel BloodView's single-finger drag so it doesn't move the cursor during scroll.
+                        val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
+                        view.dispatchTouchEvent(cancel)
+                        cancel.recycle()
+                    }
+                    multiMaxPointers = maxOf(multiMaxPointers, ev.pointerCount)
+                    return true
+                }
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                if (multiActive) {
+                    val cx = avgX(ev)
+                    val cy = avgY(ev)
+                    val dx = cx - multiLastX
+                    val dy = cy - multiLastY
+                    val totalDx = cx - multiStartX
+                    val totalDy = cy - multiStartY
+                    multiLastX = cx
+                    multiLastY = cy
+
+                    if (abs(totalDx) > 12f * density || abs(totalDy) > 12f * density) {
+                        multiMoved = true
+                    }
+
+                    if (multiMaxPointers >= 3) {
+                        if (!multiSwipeSent && abs(totalDx) > 48f * density) {
+                            multiSwipeSent = true
+                            val dir = if (totalDx > 0f) 1 else -1
+                            postJson(
+                                Bridge.SLICE_MULTI,
+                                buildJsonObject {
+                                    put("kind", "three_swipe")
+                                    put("dx", 0)
+                                    put("dy", 0)
+                                    put("dir", dir)
+                                }.toString(),
+                            )
+                            buzz("ws")
+                        }
+                    } else if (ev.pointerCount >= 2) {
+                        val sdx = (dx / density).toInt()
+                        val sdy = (dy / density).toInt()
+                        if (sdx != 0 || sdy != 0) {
+                            postJson(
+                                Bridge.SLICE_MULTI,
+                                buildJsonObject {
+                                    put("kind", "scroll")
+                                    put("dx", sdx)
+                                    put("dy", sdy)
+                                    put("dir", 0)
+                                }.toString(),
+                            )
+                        }
+                    }
+                    return true
+                }
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (multiActive) {
+                    if (ev.actionMasked == MotionEvent.ACTION_UP && !multiMoved && multiMaxPointers == 2) {
+                        postJson(
+                            Bridge.SLICE_MULTI,
+                            buildJsonObject {
+                                put("kind", "two_tap")
+                                put("dx", 0)
+                                put("dy", 0)
+                                put("dir", 0)
+                            }.toString(),
+                        )
+                        buzz("click")
+                    }
+                    multiActive = false
+                    multiMaxPointers = 0
+                    multiMoved = false
+                    multiSwipeSent = false
+                    return true
+                }
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    internal fun onCommand(bytes: ByteArray) {
+        val raw = bytes.toString(Charsets.UTF_8)
+        val obj = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return
+        when (obj["do"]?.jsonPrimitive?.contentOrNull.orEmpty()) {
+            "cmd" -> {
+                val cmd = obj["cmd"]?.jsonObject ?: return
+                remote.sendCommand(cmd)
+            }
+
+            "pair_scan" -> {
+                @Suppress("DEPRECATION")
+                startActivityForResult(Intent(this, QrScannerActivity::class.java), REQ_QR_SCAN)
+            }
+
+            "pair_manual" -> {
+                val url = obj["url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val code = obj["code"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                remote.pair(url, code)
+            }
+
+            "reconnect" -> remote.connect()
+            "disconnect" -> remote.disconnect()
+            "unpair" -> remote.unpair()
+
+            "clip_pull" -> {
+                val cmd = buildJsonObject { put("op", "clip_get") }
+                remote.sendCommand(cmd, expectClipboard = true)
+            }
+
+            "clip_push" -> {
+                val text = readAndroidClipboard()
+                if (text != null) {
+                    val cmd = buildJsonObject {
+                        put("op", "clip_set")
+                        put("text", text)
+                    }
+                    remote.sendCommand(cmd)
+                }
+            }
+
+            "set_pref" -> {
+                obj["theme"]?.jsonPrimitive?.contentOrNull?.let { prefs.theme = it }
+                obj["sensitivity"]?.jsonPrimitive?.floatOrNull?.let { prefs.sensitivity = it }
+                obj["natural_scroll"]?.jsonPrimitive?.booleanOrNull?.let { prefs.naturalScroll = it }
+                obj["haptics"]?.jsonPrimitive?.booleanOrNull?.let { prefs.haptics = it }
+                pushPrefs()
+            }
+
+            "buzz" -> {
+                val kind = obj["kind"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                buzz(kind)
+            }
+        }
+    }
+
+    private fun pushPrefs() {
+        val hour = LocalTime.now().hour
+        val payload = buildJsonObject {
+            put("theme", prefs.theme)
+            put("sensitivity", prefs.sensitivity)
+            put("natural_scroll", prefs.naturalScroll)
+            put("haptics", prefs.haptics)
+            put("hour", hour)
+        }
+        postJson(Bridge.SLICE_PREFS, payload.toString())
+    }
+
+    private fun postJson(code: Int, jsonText: String) {
+        bloodView?.postEvent(code, jsonText.toByteArray(Charsets.UTF_8))
+    }
+
+    private fun copyToAndroidClipboard(text: String) {
+        val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("Omarchy Remote", text))
+    }
+
+    private fun readAndroidClipboard(): String? {
+        val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        val clip = cm.primaryClip ?: return null
+        if (clip.itemCount == 0) return null
+        return clip.getItemAt(0).coerceToText(this)?.toString()
+    }
+
+    private fun buzz(kind: String) {
+        if (!prefs.haptics) return
+        val view = bloodView ?: window.decorView
+        val constant = when (kind) {
+            "hold" -> HapticFeedbackConstants.LONG_PRESS
+            "ws" -> HapticFeedbackConstants.CONTEXT_CLICK
+            "tick" -> HapticFeedbackConstants.CLOCK_TICK
+            else -> HapticFeedbackConstants.VIRTUAL_KEY
+        }
+        view.performHapticFeedback(constant)
+    }
+
+    private fun isInsideTrackpad(ev: MotionEvent, density: Float): Boolean {
+        val bounds = Bridge.safePadRect()
+        if (bounds == 0L) return false
+        val left = (bounds ushr 48).toInt()
+        val top = (bounds ushr 32).toInt() and 0xFFFF
+        val width = (bounds ushr 16).toInt() and 0xFFFF
+        val height = bounds.toInt() and 0xFFFF
+        if (width <= 0 || height <= 0) return false
+        val atX = avgX(ev) / density * 16f
+        val atY = avgY(ev) / density * 16f
+        return atX >= left && atX < left + width && atY >= top && atY < top + height
+    }
+
+    private fun avgX(ev: MotionEvent): Float {
+        var sum = 0f
+        for (i in 0 until ev.pointerCount) sum += ev.getX(i)
+        return sum / ev.pointerCount
+    }
+
+    private fun avgY(ev: MotionEvent): Float {
+        var sum = 0f
+        for (i in 0 until ev.pointerCount) sum += ev.getY(i)
+        return sum / ev.pointerCount
+    }
+
+    companion object {
+        private const val REQ_QR_SCAN = 2001
+    }
+}

@@ -1,0 +1,276 @@
+/// The rows of a settings page. Words wrap and fill their row, so none is cut at any text size, and every press sends one
+/// message.
+namespace kit
+
+/// `state` is what is so now, in words ("" says "On" or "Off"). `disabled` can't be pressed. `waiting` asks for you: it
+/// can be pressed, and its state takes the accent.
+pub struct Setting {
+    pub label: str
+    pub help: str = ""
+    pub state: str = ""
+    pub disabled: bool = false
+    pub waiting: bool = false
+}
+
+/// A switch drawn from what the slice says. `set` gets the value wanted, which is the other one.
+pub fn switch_row<Msg>(mut v: ui.View<Msg>, look: Look, key: str, s: Setting, on: bool, set: |bool| -> Msg from {}) {
+    let state = if s.state != "" { s.state.clone() } else if on { "On" } else { "Off" }
+    let id = hit_id(v, key)
+    v.stack(key, ui.Box { min_h: TOUCH + 8.0 }) { mut v =>
+        let press = held(mut v, look, id)
+        let at = v.spring("on", if on { 1.0 } else { 0.0 }, look.r#move)
+        if !s.disabled {
+            press_target(mut v, look, spoken(s.label, s.help, state), press, look.corner_control, set(!on))
+            v.describe_switch(on)
+        }
+        v.row("body", ui.Box { min_h: TOUCH + 8.0, gap: look.gap, align: .Center, pad: pads(0.0, 8.0) }) { mut v =>
+            if !s.disabled { v.decorative() }
+            words(mut v, look, s, state)
+            v.stack("switch", ui.Box { w: .Hug, h: .Hug, style: v.style(ui.Style { opacity: if s.disabled { 0.4 } else { 1.0 } }) }) { mut v => track(mut v, look, at, press) }
+        }
+    }
+}
+
+/// A name with what is so now under it, such as a group and its state. Pressing it does one thing.
+pub fn value_row<Msg>(mut v: ui.View<Msg>, look: Look, key: str, s: Setting, move msg: Msg) {
+    if s.disabled {
+        v.row(key, ui.Box { min_h: TOUCH + 8.0, align: .Center, pad: pads(0.0, 8.0) }) { mut v => words(mut v, look, s, s.state) }
+        return
+    }
+    row(mut v, look, key, spoken(s.label, s.help, s.state), move msg) { mut v => words(mut v, look, s, s.state) }
+}
+
+/// Something to do: a button with its help line under it.
+pub fn action_row<Msg>(mut v: ui.View<Msg>, look: Look, key: str, s: Setting, move msg: Msg) {
+    v.col(key, ui.Box { gap: 6.0, pad: pads(0.0, 8.0) }) { mut v =>
+        if s.disabled {
+            words(mut v, look, s, if s.state != "" { s.state.clone() } else { "Not available now" })
+        } else {
+            wide_button(mut v, look, "do", s.label, .Quiet, move msg)
+            if s.help != "" { text(mut v, look, "help", .Meta, s.help, .Soft) }
+            if s.state != "" { text(mut v, look, "state", .Meta, s.state, if s.waiting { .Accent } else { .Soft }) }
+        }
+    }
+}
+
+/// Something to take away, which must be held. It is as quiet as any other button: taking away is never what the page
+/// asks for. `said` is its screen reader name, with what it acts on. `hold_button`'s rules apply: give `hold` from the
+/// screen's state, pass every step to `Hold.on`, and act only on the item it gives back.
+pub fn held_row<Msg>(mut v: ui.View<Msg>, look: Look, key: str, label: str, said: str, item: u64, hold: Hold, send: |HoldStep| -> Msg from {}) {
+    // Fainter than the buttons above it: what takes a connection away is not the thing to reach for.
+    v.col(key, ui.Box { style: v.style(ui.Style { opacity: 0.7 }) }) { mut v =>
+        hold_button(mut v, look, "hold", label, item, hold, send, true, said)
+    }
+}
+
+/// The one large sentence of a page: what is so now. It wraps, so it is never cut. `more` says a little more under it.
+pub fn headline<Msg>(mut v: ui.View<Msg>, look: Look, key: str, words: str, more: str = "") {
+    let font = look.font(.Title)
+    // With large words the sentence is already as large as a page can carry.
+    let by: f32 = if look.pt(look.title.size) > look.title.size * 1.4 { 1.0 } else { 1.35 }
+    let large = ui.Font {
+        size_pt: font.size_pt * by, line_height: font.line_height * by, letter_spacing: font.letter_spacing * by, ..font
+    }
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 6.0, pad: pads(0.0, 4.0) }) { mut v =>
+        v.text_box("line", words, .Fill, .Hug, v.style(ui.Style { color: .Some(look.ink), font: large }))
+        v.describe_heading()
+        if more != "" { text(mut v, look, "more", .Body, more, .Soft) }
+    }
+}
+
+/// The name of a group of rows, set apart by room and a faint line.
+pub fn section<Msg>(mut v: ui.View<Msg>, look: Look, key: str, name: str, about: str = "") {
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets { top: look.gap } }) { mut v =>
+        divider(mut v, look, "line")
+        text(mut v, look, "name", .Body, name, .Soft)
+        v.describe_heading()
+        if about != "" { text(mut v, look, "about", .Meta, about, .Soft) }
+    }
+}
+
+/// The question, the thing that does it and the way out, under the row that asked.
+pub fn confirm_block<Msg>(mut v: ui.View<Msg>, look: Look, key: str, question: str, yes: str, move msg: Msg, move no: Msg) {
+    v.col(key, ui.Box { gap: 8.0, pad: ui.Insets { top: 4.0, bottom: 12.0 } }) { mut v =>
+        text(mut v, look, "question", .Body, question, .Accent)
+        wide_button(mut v, look, "yes", yes, .Filled, move msg)
+        wide_button(mut v, look, "no", "Cancel", .Quiet, move no)
+    }
+}
+
+/// A `button` whose words wrap, so none is cut at any text size or in any width. `said` is its screen reader name when
+/// that says more than the words, such as what "Allow" allows. `chosen` draws it as a choice that is taken. A `locked`
+/// one can't be pressed, and still says its name. `h` is `.Fill` where buttons side by side must stand equally tall.
+pub fn wide_button<Msg>(mut v: ui.View<Msg>, look: Look, key: str, label: str, weight: Weight, move msg: Msg, said: str = "", w: ui.Sizing = .Fill, chosen: bool = false, locked: bool = false, h: ui.Sizing = .Hug) {
+    let id = hit_id(v, key)
+    let tall = std.num.max<f32>(TOUCH, look.pt(look.body.size) * look.body.line + 22.0)
+    let name = if said == "" { label.clone() } else { said.clone() }
+    v.stack(key, ui.Box { w, h, min_h: tall, style: v.style(ui.Style { opacity: if locked { 0.45 } else { 1.0 } }) }) { mut v =>
+        let press = held(mut v, look, id)
+        if locked {
+            // Unseen words, so that a screen reader still hears what is chosen.
+            v.text_box("name", name, .Fill, .Fill, v.style(ui.Style { color: .Some(ui.Color.clear()), font: ui.Font.sized(1.0, look.body.face) }))
+        } else {
+            press_target(mut v, look, name, 0.0, look.corner_control, move msg)
+        }
+        let f = fill_of(look, weight, press)
+        let shape = v.style(ui.Style {
+            bg: .Some(if chosen { look.ink } else { f.bg })
+            border_w: 1.0
+            border: .Some(if chosen { look.ink } else if weight is .Filled { f.edge } else { look.ink.with_alpha(0.3) })
+            radius: look.corner_control
+            scale: give(mut v, look, id, press)
+            focus_for: id
+        })
+        v.row("middle", ui.Box { w: .Fill, h, min_h: tall, align: .Center, pad: pads(10.0, 10.0), style: shape }) { mut v =>
+            let ink = if chosen { look.ground } else { f.ink.scale_alpha(f.words) }
+            let words = ui.Style { color: .Some(ink), font: ui.Font { face: look.title.face, ..look.font(.Body, .Center) } }
+            v.text_box("label", label, .Fill, .Hug, v.style(words))
+            v.decorative()
+        }
+        v.decorative()
+    }
+}
+
+
+/// "Saving…", why a press was refused, or what a press did. Nothing for "".
+pub fn notice_line<Msg>(mut v: ui.View<Msg>, look: Look, key: str, line: str, tone: Tone = .Ink) {
+    if line == "" { return }
+    v.col(key, ui.Box { pad: pads(0.0, 4.0) }) { mut v => text(mut v, look, "line", .Meta, line, tone) }
+}
+
+priv fn words<Msg>(mut v: ui.View<Msg>, look: Look, s: Setting, state: str) {
+    v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+        text(mut v, look, "label", .Body, s.label, if s.disabled { .Soft } else { .Ink })
+        if s.help != "" { text(mut v, look, "help", .Meta, s.help, .Soft) }
+        if state != "" { text(mut v, look, "state", .Meta, state, if s.waiting { .Accent } else { .Soft }) }
+    }
+}
+
+priv fn spoken(label: str, help: str, state: str) -> str {
+    let out = label.clone()
+    for more in [help.clone(), state.clone()] {
+        if more == "" { continue }
+        out.push(". ")
+        out.push(more)
+    }
+    out
+}
+
+/// One theme as a window onto itself: drawn with `own`, that theme's look, so that it is what you will get. `chosen`
+/// takes a ring and says so in words, and `said` is what a screen reader hears. `art` is how tall the picture is.
+pub fn look_window<Msg>(mut v: ui.View<Msg>, own: Look, key: str, name: str, chosen: bool, said: str, w: f32, art: f32, move msg: Msg) {
+    let id = hit_id(v, key)
+    let corner = own.corner_panel
+    // Land's sky lightens towards the hills; the others stay their own ground.
+    let dawn = ui.clamp01((own.mist - 14.0) / 30.0)
+    let shell = v.style(ui.Style {
+        gradient: .Some(ui.Gradient { from: own.ground, to: ui.Color.mix_srgb(own.ground, own.accent, 0.45 * dawn), vertical: true })
+        radius: corner
+        clip_children: true
+        focus_for: id
+    })
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Hug }) { mut v =>
+        let press = held(mut v, own, id)
+        press_target(mut v, own, said, press, corner, move msg)
+        v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        v.stack("window", ui.Box { w: .Fill, h: .Hug, style: shell }) { mut v =>
+            v.col("body", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.canvas_static("art", ui.Size { w, h: art }) { mut c => picture(mut c, own, w, art) }
+                v.col("plate", ui.Box { w: .Fill, h: .Hug, gap: 2.0, pad: pads(10.0, 10.0), style: v.style(ui.Style { bg: .Some(own.panel.with_alpha(1.0)) }) }) { mut v =>
+                    text(mut v, own, "name", .Body, name)
+                    v.decorative()
+                    // The line is there either way, so the windows stay one height.
+                    text(mut v, own, "used", .Meta, if chosen { "In use" } else { " " }, .Accent)
+                    v.decorative()
+                }
+            }
+        }
+        let ring = v.style(ui.Style {
+            border_w: if chosen { 2.5 } else { 1.0 }
+            border: .Some(if chosen { own.ink } else { own.ink.with_alpha(0.22) })
+            radius: corner
+        })
+        v.rect("ring", ui.Box { w: .Fill, h: .Fill, style: ring })
+        v.decorative()
+    }
+}
+
+/// The material in small: a field of points, hills under a sun, or light through a prism. Which one comes from the
+/// look's own numbers.
+priv fn picture(mut c: ui.canvas.Ctx, l: Look, w: f32, h: f32) {
+    if l.dots >= 0.5 {
+        points(mut c, l, w, h)
+    } else if l.edge_top >= 0.5 {
+        prism(mut c, l, w, h)
+    } else {
+        hills(mut c, l, w, h)
+    }
+}
+
+priv fn points(mut c: ui.canvas.Ctx, l: Look, w: f32, h: f32) {
+    let step: f32 = 11.0
+    let faint = ui.canvas.StrokeStyle { width: 1.6, ink: l.ink.with_alpha(0.30), dash_period: step, dash_duty: 1.6 / step, caps: ui.CAP_DASH }
+    let rows = (h / step).to_u64()
+    for i in 0..rows {
+        let y = (i.to_f32() + 0.7) * step
+        c.line(ui.canvas.Pt.new(6.0, y), ui.canvas.Pt.new(w - 4.0, y), faint)
+    }
+    let at = ui.canvas.Pt.new(w * 0.5, h * 0.46)
+    c.arc(at, 22.0, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 1.2, ink: l.accent })
+    c.arc(at, 3.0, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 6.0, ink: l.accent })
+    c.arc(ui.canvas.Pt.new(w * 0.24, h * 0.74), 1.6, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 3.2, ink: l.live })
+    c.arc(ui.canvas.Pt.new(w * 0.78, h * 0.22), 1.6, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 3.2, ink: l.live })
+}
+
+priv fn hills(mut c: ui.canvas.Ctx, l: Look, w: f32, h: f32) {
+    // A disc is a ring as wide as its radius twice over.
+    c.arc(ui.canvas.Pt.new(w * 0.68, h * 0.34), 7.0, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 14.0, ink: l.accent })
+    let far = ui.Color.mix_srgb(l.ground, l.ink, 0.30)
+    let mid = ui.Color.mix_srgb(l.ground, l.ink, 0.14)
+    ridge(mut c, w, h, h * 0.58, h * 0.11, 0.8, far)
+    ridge(mut c, w, h, h * 0.73, h * 0.09, 3.4, mid)
+    ridge(mut c, w, h, h * 0.88, h * 0.06, 5.6, l.ground)
+}
+
+/// Ground up to a rolling top, `base` down the picture.
+priv fn ridge(mut c: ui.canvas.Ctx, w: f32, h: f32, base: f32, tall: f32, phase: f32, ink: ui.Color) {
+    let parts: u64 = 14
+    for i in 0..parts {
+        let x0 = w * i.to_f32() / parts.to_f32()
+        let x1 = w * (i + 1).to_f32() / parts.to_f32()
+        let y0 = base - tall * std.f32.sin(phase + 5.0 * x0 / w)
+        let y1 = base - tall * std.f32.sin(phase + 5.0 * x1 / w)
+        c.tri_solid(ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y1), ui.canvas.Pt.new(x0, h), ink, 0u32)
+        c.tri_solid(ui.canvas.Pt.new(x1, y1), ui.canvas.Pt.new(x1, h), ui.canvas.Pt.new(x0, h), ink, 0u32)
+    }
+}
+
+priv fn prism(mut c: ui.canvas.Ctx, l: Look, w: f32, h: f32) {
+    let top = ui.canvas.Pt.new(w * 0.5, h * 0.16)
+    let left = ui.canvas.Pt.new(w * 0.5 - h * 0.30, h * 0.72)
+    let right = ui.canvas.Pt.new(w * 0.5 + h * 0.30, h * 0.72)
+    let heart = ui.canvas.Pt.new(w * 0.5 + h * 0.05, h * 0.54)
+    let clear = ui.Color.clear()
+    // Light in from the left, and out as three.
+    c.line(ui.canvas.Pt.new(0.0, h * 0.62), ui.canvas.Pt.new(w * 0.5 - h * 0.15, h * 0.44), ui.canvas.StrokeStyle { width: 2.0, ink: l.ink })
+    let from = ui.canvas.Pt.new(w * 0.5 + h * 0.15, h * 0.44)
+    let inks = [l.accent, ui.Color.mix_srgb(l.accent, l.ink, 0.55), ui.Color.mix_srgb(l.accent, l.ground, 0.40)]
+    for i in 0..3u64 {
+        let y = h * (0.46 + 0.14 * i.to_f32())
+        c.line(from, ui.canvas.Pt.new(w, y), ui.canvas.StrokeStyle { width: 3.0, ink: inks[i] })
+    }
+    c.tri(top, left, heart, l.ink.with_alpha(0.34), l.accent.with_alpha(0.10), clear, 0u32)
+    c.tri(top, heart, right, l.ink.with_alpha(0.14), clear, l.accent.with_alpha(0.55), 0u32)
+    c.tri(left, right, heart, l.accent.with_alpha(0.18), l.ink.with_alpha(0.10), clear, 0u32)
+    let edge = ui.canvas.StrokeStyle { width: 1.2, ink: l.ink.with_alpha(0.75) }
+    c.line(top, left, edge)
+    c.line(left, right, edge)
+    c.line(right, top, edge)
+}
+
+/// The ground under a whole page of words, to every edge of the screen, so that every tone reads at 4.5:1 or better over
+/// any sky at any hour.
+pub fn page_ground<Msg>(mut v: ui.View<Msg>, look: Look, key: str) {
+    v.rect(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(look.panel) }) })
+    v.decorative()
+}

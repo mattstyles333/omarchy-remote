@@ -1,0 +1,333 @@
+namespace remote_proto
+
+/// Command sent from phone to PC daemon over HTTP POST /v1/cmd or WebSocket /v1/ws.
+@derive(std.Json)
+pub struct RemoteCommand {
+    pub op: str = ""
+    pub dx: i32 = 0
+    pub dy: i32 = 0
+    pub btn: str = ""
+    pub key: str = ""
+    pub mods: str = ""
+    pub text: str = ""
+    pub action: str = ""
+    pub delta: i32 = 0
+    pub val: i32 = 0
+    pub ws: i32 = 0
+    pub addr: str = ""
+    pub id: str = ""
+    pub ts: i64 = 0
+}
+
+pub fn RemoteCommand.r#move(dx: i32, dy: i32) -> RemoteCommand {
+    RemoteCommand { op: "move", dx: dx, dy: dy }
+}
+
+pub fn RemoteCommand.click(btn: str) -> RemoteCommand {
+    RemoteCommand { op: "click", btn: btn.clone() }
+}
+
+pub fn RemoteCommand.scroll(dx: i32, dy: i32) -> RemoteCommand {
+    RemoteCommand { op: "scroll", dx: dx, dy: dy }
+}
+
+pub fn RemoteCommand.key(k: str, mods: str) -> RemoteCommand {
+    RemoteCommand { op: "key", key: k.clone(), mods: mods.clone() }
+}
+
+pub fn RemoteCommand.text(t: str) -> RemoteCommand {
+    RemoteCommand { op: "text", text: t.clone() }
+}
+
+pub fn RemoteCommand.vol_delta(d: i32) -> RemoteCommand {
+    RemoteCommand { op: "vol_delta", delta: d }
+}
+
+pub fn RemoteCommand.vol_set(v: i32) -> RemoteCommand {
+    RemoteCommand { op: "vol_set", val: v }
+}
+
+pub fn RemoteCommand.vol_mute() -> RemoteCommand {
+    RemoteCommand { op: "vol_mute" }
+}
+
+pub fn RemoteCommand.media(a: str) -> RemoteCommand {
+    RemoteCommand { op: "media", action: a.clone() }
+}
+
+pub fn RemoteCommand.bright_delta(d: i32) -> RemoteCommand {
+    RemoteCommand { op: "bright_delta", delta: d }
+}
+
+pub fn RemoteCommand.bright_set(v: i32) -> RemoteCommand {
+    RemoteCommand { op: "bright_set", val: v }
+}
+
+pub fn RemoteCommand.ws_switch(w: i32) -> RemoteCommand {
+    RemoteCommand { op: "ws_switch", ws: w }
+}
+
+pub fn RemoteCommand.ws_delta(d: i32) -> RemoteCommand {
+    RemoteCommand { op: "ws_delta", delta: d }
+}
+
+pub fn RemoteCommand.win_focus(addr: str) -> RemoteCommand {
+    RemoteCommand { op: "win_focus", addr: addr.clone() }
+}
+
+pub fn RemoteCommand.win_close(addr: str) -> RemoteCommand {
+    RemoteCommand { op: "win_close", addr: addr.clone() }
+}
+
+pub fn RemoteCommand.win_float() -> RemoteCommand {
+    RemoteCommand { op: "win_float" }
+}
+
+pub fn RemoteCommand.win_fullscreen() -> RemoteCommand {
+    RemoteCommand { op: "win_fullscreen" }
+}
+
+pub fn RemoteCommand.clip_set(t: str) -> RemoteCommand {
+    RemoteCommand { op: "clip_set", text: t.clone() }
+}
+
+pub fn RemoteCommand.clip_get() -> RemoteCommand {
+    RemoteCommand { op: "clip_get" }
+}
+
+pub fn RemoteCommand.power(a: str) -> RemoteCommand {
+    RemoteCommand { op: "power", action: a.clone() }
+}
+
+pub fn RemoteCommand.macro(id: str) -> RemoteCommand {
+    RemoteCommand { op: "macro", id: id.clone() }
+}
+
+pub fn RemoteCommand.refresh() -> RemoteCommand {
+    RemoteCommand { op: "refresh" }
+}
+
+pub fn RemoteCommand.ping(ts: i64) -> RemoteCommand {
+    RemoteCommand { op: "ping", ts: ts }
+}
+
+/// Summary of one Hyprland workspace.
+@derive(std.Json)
+pub struct WorkspaceInfo {
+    pub id: i32 = 0
+    pub name: str = ""
+    pub windows: i32 = 0
+    pub active: bool = false
+}
+
+/// Summary of one Hyprland window.
+@derive(std.Json)
+pub struct WindowInfo {
+    pub addr: str = ""
+    pub title: str = ""
+    pub class_name: str = ""
+    pub ws: i32 = 0
+    pub focused: bool = false
+    pub floating: bool = false
+}
+
+/// Quick-action macro exposed by the daemon.
+@derive(std.Json)
+pub struct MacroDef {
+    pub id: str = ""
+    pub label: str = ""
+    pub icon: str = ""
+}
+
+/// Snapshot of the PC host state.
+@derive(std.Json)
+pub struct HostState {
+    pub host: str = ""
+    pub volume: i32 = 50
+    pub muted: bool = false
+    pub brightness: i32 = -1
+    pub media_status: str = ""
+    pub media_title: str = ""
+    pub media_artist: str = ""
+    pub active_ws: i32 = 1
+    pub workspaces: Vec<WorkspaceInfo> = []
+    pub windows: Vec<WindowInfo> = []
+    pub macros: Vec<MacroDef> = []
+    pub uinput_ready: bool = false
+    pub tunnel_url: str = ""
+}
+
+/// Event sent from PC daemon to phone over WebSocket /v1/ws.
+@derive(std.Json)
+pub struct ServerEvent {
+    pub kind: str = ""
+    pub state: Option<HostState> = .None
+    pub text: str = ""
+    pub ts: i64 = 0
+    pub error: str = ""
+}
+
+/// Request body for POST /v1/pair.
+@derive(std.Json)
+pub struct PairRequest {
+    pub pair_code: str = ""
+    pub device_name: str = ""
+}
+
+/// Response body for POST /v1/pair.
+@derive(std.Json)
+pub struct PairResponse {
+    pub ok: bool = false
+    pub device_id: str = ""
+    pub device_token: str = ""
+    pub host: str = ""
+    pub error: str = ""
+}
+
+/// Response body for POST /v1/cmd.
+@derive(std.Json)
+pub struct CmdResponse {
+    pub ok: bool = false
+    pub text: str = ""
+    pub error: str = ""
+}
+
+/// Android bridge SLICE_CONN (10) payload.
+@derive(std.Json)
+pub struct ConnStatus {
+    pub status: str = "disconnected"
+    pub host: str = ""
+    pub url: str = ""
+    pub latency_ms: i64 = 0
+    pub error: str = ""
+    pub paired: bool = false
+}
+
+/// Android bridge SLICE_CLIPBOARD (12) payload.
+@derive(std.Json)
+pub struct ClipboardPayload {
+    pub text: str = ""
+}
+
+/// Android bridge SLICE_PREFS (13) payload.
+@derive(std.Json)
+pub struct PrefsPayload {
+    pub theme: str = "signal"
+    pub sensitivity: f64 = 1.4
+    pub natural_scroll: bool = true
+    pub haptics: bool = true
+    pub hour: i32 = 20
+}
+
+/// Android bridge SLICE_MULTI (20) payload.
+@derive(std.Json)
+pub struct MultiGesture {
+    pub kind: str = ""
+    pub dx: i32 = 0
+    pub dy: i32 = 0
+    pub dir: i32 = 0
+}
+
+/// Android bridge Blood -> Kotlin command payload.
+@derive(std.Json)
+pub struct BridgeCommand {
+    pub r#do: str = ""
+    pub cmd: Option<RemoteCommand> = .None
+    pub url: str = ""
+    pub code: str = ""
+    pub theme: str = ""
+    pub sensitivity: f64 = 1.4
+    pub natural_scroll: bool = true
+    pub haptics: bool = true
+    pub kind: str = ""
+}
+
+pub fn encode_command(v: RemoteCommand) -> str {
+    std.json.encode(v)
+}
+
+pub fn decode_command(s: str) -> RemoteCommand fails { std.json.Bad } {
+    std.json.decode(s)?
+}
+
+pub fn encode_state(v: HostState) -> str {
+    std.json.encode(v)
+}
+
+pub fn decode_state(s: str) -> HostState fails { std.json.Bad } {
+    std.json.decode(s)?
+}
+
+pub fn encode_event(v: ServerEvent) -> str {
+    std.json.encode(v)
+}
+
+pub fn decode_event(s: str) -> ServerEvent fails { std.json.Bad } {
+    std.json.decode(s)?
+}
+
+pub fn encode_pair_req(v: PairRequest) -> str {
+    std.json.encode(v)
+}
+
+pub fn decode_pair_req(s: str) -> PairRequest fails { std.json.Bad } {
+    std.json.decode(s)?
+}
+
+pub fn encode_pair_resp(v: PairResponse) -> str {
+    std.json.encode(v)
+}
+
+pub fn decode_pair_resp(s: str) -> PairResponse fails { std.json.Bad } {
+    std.json.decode(s)?
+}
+
+pub fn encode_cmd_resp(v: CmdResponse) -> str {
+    std.json.encode(v)
+}
+
+pub fn decode_cmd_resp(s: str) -> CmdResponse fails { std.json.Bad } {
+    std.json.decode(s)?
+}
+
+fn is_unreserved(b: u8) -> bool {
+    (b >= 'A' && b <= 'Z')
+        || (b >= 'a' && b <= 'z')
+        || (b >= '0' && b <= '9')
+        || b == '-'
+        || b == '_'
+        || b == '.'
+        || b == '~'
+}
+
+fn hex_upper(n: u8) -> u8 {
+    if (n < 10) {
+        '0' + n
+    } else {
+        'A' + (n - 10)
+    }
+}
+
+/// RFC 3986 percent-encoding for URI query values.
+pub fn percent_encode(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if (is_unreserved(b)) {
+            out.push_byte(b)
+        } else {
+            out.push_byte('%')
+            out.push_byte(hex_upper(b >> 4))
+            out.push_byte(hex_upper(b & 0x0F))
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Build the QR pairing URI: omarchy-remote://pair?u=...&c=...&n=...
+pub fn build_pair_uri(base_url: str, code: str, host: str) -> str {
+    let u = percent_encode(base_url)
+    let c = percent_encode(code)
+    let n = percent_encode(host)
+    "omarchy-remote://pair?u=$u&c=$c&n=$n"
+}

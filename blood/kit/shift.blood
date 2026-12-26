@@ -1,0 +1,136 @@
+/// A theme change: one 900 ms move that starts at the finger and spreads. It can be turned round, or sent on to a third
+/// theme, while it runs.
+namespace kit
+
+pub const SHIFT_MS: f32 = 900.0
+priv const CALM_MS: f32 = 150.0
+/// How long the change takes to reach the far side of the screen. Each part then has the rest of the time.
+priv const REACH_MS: f32 = 340.0
+/// The distance, in points, it reaches in that time.
+priv const FAR: f32 = 900.0
+
+/// Keep one beside the app's state. `go` starts a change, `look` is the look now, `look_at` the look at a place.
+@derive(Copy)
+pub struct Shift {
+    /// What it was: `under` moved `under_ms` of the way to `from`, kept so a change of mind half way doesn't jump.
+    priv under: Look
+    priv under_ms: f32 = SHIFT_MS
+    priv under_x: f32 = 0.0
+    priv under_y: f32 = 0.0
+    priv under_back: bool = false
+    priv from: Look
+    priv to: Look
+    pub theme: Theme
+    priv last: Theme
+    priv x: f32 = 0.0
+    priv y: f32 = 0.0
+    /// Turned round: what changed last goes back first, so the wait at each place is counted from the far side.
+    priv back: bool = false
+    /// When it started, or 0 at rest.
+    priv start_ns: u64 = 0
+    priv calm: bool = false
+}
+
+pub fn Shift.new(theme: Theme, hour: f32) -> Shift {
+    let l = Look.of(theme, hour)
+    Shift { under: l, from: l, to: l, theme, last: theme }
+}
+
+/// Starts the change to `theme` from the finger at `x`, `y`. Going back to the theme it came from turns it round where
+/// it is, and a third theme is taken up from the blend on screen. A fourth has to wait: this gives false, and nothing
+/// changes, so save the theme only when it gives true. `calm` is "Remove animations": a plain 150 ms fade.
+pub fn Shift.go(mut s: Shift, theme: Theme, hour: f32, x: f32, y: f32, now_ns: u64, calm: bool) -> bool {
+    if theme == s.theme { return true }
+    let done = s.gone_ms(now_ns)
+    let total = s.total()
+    let running = s.moving(now_ns)
+    if running && s.under_ms < SHIFT_MS { return false }
+    if running && theme == s.last && s.calm == calm {
+        let back = s.from
+        s.from = s.to
+        s.under = s.to
+        s.to = back
+        s.last = s.theme
+        s.theme = theme
+        s.back = !s.back
+        s.start_ns = now_ns.saturating_sub(((total - done) * 1000000.0).to_u64())
+        return true
+    }
+    s.under = s.from
+    s.under_ms = if running && !s.calm { done } else { SHIFT_MS }
+    s.under_x = s.x
+    s.under_y = s.y
+    s.under_back = s.back
+    s.back = false
+    s.from = if running && s.calm { Look.recolour(s.under, s.to, done / total) } else { s.to }
+    s.to = Look.of(theme, hour)
+    s.last = s.theme
+    s.theme = theme
+    s.x = x
+    s.y = y
+    s.start_ns = std.num.max<u64>(now_ns, 1u64)
+    s.calm = calm
+    true
+}
+
+/// Follows the hour at rest. Call it when the minute changes.
+pub fn Shift.hour(mut s: Shift, hour: f32, now_ns: u64) {
+    if s.moving(now_ns) { return }
+    let l = Look.of(s.theme, hour)
+    s.under = l
+    s.from = l
+    s.to = l
+    s.start_ns = 0
+}
+
+/// Still changing, so the app must draw the next frame too.
+@budget(max_heap_allocs: 0)
+pub fn Shift.moving(s: Shift, now_ns: u64) -> bool { s.start_ns != 0 && s.gone_ms(now_ns) < s.total() }
+
+/// How far the change has come as a whole, 0 to 1, for a scene that changes with it.
+@budget(max_heap_allocs: 0)
+pub fn Shift.amount(s: Shift, now_ns: u64) -> f32 {
+    if s.start_ns == 0 { 1.0 } else { ease(s.gone_ms(now_ns) / s.total()) }
+}
+
+/// The look for a whole screen, page or panel. `look_at` is better where the place is known.
+@budget(max_heap_allocs: 0)
+pub fn Shift.look(s: Shift, now_ns: u64) -> Look { s.at(now_ns, REACH_MS * 0.5, REACH_MS * 0.5) }
+
+/// The look at `x`, `y` in the window. Near the finger it changes first, so rows given their own look turn in order.
+@budget(max_heap_allocs: 0)
+pub fn Shift.look_at(s: Shift, now_ns: u64, x: f32, y: f32) -> Look {
+    s.at(now_ns, delay(x - s.x, y - s.y), delay(x - s.under_x, y - s.under_y))
+}
+
+@budget(max_heap_allocs: 0)
+priv fn Shift.at(s: Shift, now_ns: u64, wait: f32, under_wait: f32) -> Look {
+    if s.start_ns == 0 { return s.to }
+    let here = if s.back { REACH_MS - wait } else { wait }
+    let under_here = if s.under_back { REACH_MS - under_wait } else { under_wait }
+    let gone = s.gone_ms(now_ns)
+    if s.calm { return Look.recolour(s.from, s.to, gone / CALM_MS) }
+    let from = if s.under_ms < SHIFT_MS { Look.mix(s.under, s.from, local(s.under_ms, under_here)) } else { s.from }
+    Look.mix(from, s.to, local(gone, here))
+}
+
+@budget(max_heap_allocs: 0)
+priv fn Shift.total(s: Shift) -> f32 { if s.calm { CALM_MS } else { SHIFT_MS } }
+
+@budget(max_heap_allocs: 0)
+priv fn Shift.gone_ms(s: Shift, now_ns: u64) -> f32 {
+    std.num.min<f32>(now_ns.saturating_sub(s.start_ns).to_f32() / 1000000.0, s.total())
+}
+
+@budget(max_heap_allocs: 0)
+priv fn delay(dx: f32, dy: f32) -> f32 { ui.clamp01(std.f32.sqrt(dx * dx + dy * dy) / FAR) * REACH_MS }
+
+@budget(max_heap_allocs: 0)
+priv fn local(gone: f32, wait: f32) -> f32 { ease((gone - wait) / (SHIFT_MS - REACH_MS)) }
+
+/// Starts gently, arrives gently.
+@budget(max_heap_allocs: 0)
+priv fn ease(t: f32) -> f32 {
+    let u = ui.clamp01(t)
+    u * u * (3.0 - 2.0 * u)
+}

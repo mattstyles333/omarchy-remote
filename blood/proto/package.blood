@@ -1,0 +1,5 @@
+Package {
+    name: "remote_proto"
+    version: "0.1.0"
+    caps: []
+}

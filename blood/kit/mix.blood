@@ -1,0 +1,138 @@
+/// Moving from one look to another. Colours go through Oklab and keep their strength on the way, so orange to teal
+/// passes through a colour and not through grey.
+namespace kit
+
+/// Nearer than this to the middle of a change, text dims a little to soften the swap of faces. It stays readable.
+priv const SWAP: f32 = 0.06
+priv const DIM: f32 = 0.75
+
+/// `a` at 0, `b` at 1. Everything moves together: colour, corners, space, type and the feel of motion. What the screen
+/// set for this frame (`held`, `origin`, `calm`, `curve`) stays as `a` has it.
+@budget(max_heap_allocs: 0)
+pub fn Look.mix(a: Look, b: Look, t: f32) -> Look {
+    if !(t > 0.0) { return a }
+    let u = std.num.min<f32>(t, 1.0)
+    let l = Look.recolour(a, b, u)
+    l.corner_panel = lerp(a.corner_panel, b.corner_panel, u)
+    l.corner_control = lerp(a.corner_control, b.corner_control, u)
+    l.gap = lerp(a.gap, b.gap, u)
+    l.page_pad = lerp(a.page_pad, b.page_pad, u)
+    l.display = mix_type(a.display, b.display, u)
+    l.title = mix_type(a.title, b.title, u)
+    l.body = mix_type(a.body, b.body, u)
+    l.meta = mix_type(a.meta, b.meta, u)
+    l.number = mix_type(a.number, b.number, u)
+    l.press = mix_token(a.press, b.press, u)
+    l.r#move = mix_token(a.r#move, b.r#move, u)
+    l.sheet = mix_token(a.sheet, b.sheet, u)
+    l.enter = mix_token(a.enter, b.enter, u)
+    l.exit = mix_token(a.exit, b.exit, u)
+    l.stagger_ms = lerp(a.stagger_ms, b.stagger_ms, u)
+    l.edge_w = lerp(a.edge_w, b.edge_w, u)
+    l.edge_top = lerp(a.edge_top, b.edge_top, u)
+    l.mist = lerp(a.mist, b.mist, u)
+    l.wash = lerp(a.wash, b.wash, u)
+    l.dots = lerp(a.dots, b.dots, u)
+    l.rule = lerp(a.rule, b.rule, u)
+    l.underline = lerp(a.underline, b.underline, u)
+    l.press_scale = lerp(a.press_scale, b.press_scale, u)
+    l.press_edge = lerp(a.press_edge, b.press_edge, u)
+    l.sweep = lerp(a.sweep, b.sweep, u)
+    l.give = lerp(a.give, b.give, u)
+    l.rise = lerp(a.rise, b.rise, u)
+    l.grow = lerp(a.grow, b.grow, u)
+    l.from_touch = lerp(a.from_touch, b.from_touch, u)
+    l
+}
+
+/// Only the colours move; shape, type and motion are already `b`'s. This is the change for "Remove animations".
+@budget(max_heap_allocs: 0)
+fn Look.recolour(a: Look, b: Look, t: f32) -> Look {
+    let u = ui.clamp01(t)
+    let dip = if a.body.face == b.body.face { 1.0 } else { lerp(DIM, 1.0, ui.clamp01(std.f32.abs(u - 0.5) / SWAP)) }
+    Look {
+        ground: mix_colour(a.ground, b.ground, u)
+        ink: mix_colour(a.ink, b.ink, u)
+        soft: mix_colour(a.soft, b.soft, u)
+        accent: mix_colour(a.accent, b.accent, u)
+        live: mix_colour(a.live, b.live, u)
+        fail: mix_colour(a.fail, b.fail, u)
+        panel: mix_colour(a.panel, b.panel, u)
+        edge: mix_colour(a.edge, b.edge, u)
+        words: lerp(a.words, b.words, u) * dip
+        held: a.held
+        origin: a.origin
+        calm: a.calm
+        curve: a.curve
+        ..b
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn mix_type(a: Type, b: Type, t: f32) -> Type {
+    Type {
+        face: if t < 0.5 { a.face } else { b.face }
+        size: lerp(a.size, b.size, t)
+        line: lerp(a.line, b.line, t)
+        tracking: lerp(a.tracking, b.tracking, t)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn mix_spring(a: ui.motion.Spring, b: ui.motion.Spring, t: f32) -> ui.motion.Spring {
+    ui.motion.Spring { duration: lerp(a.duration, b.duration, t), bounce: lerp(a.bounce, b.bounce, t) }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn mix_token(a: ui.motion.Token, b: ui.motion.Token, t: f32) -> ui.motion.Token {
+    ui.motion.Token { enter: mix_spring(a.enter, b.enter, t), exit: mix_spring(a.exit, b.exit, t) }
+}
+
+/// Lightness, then the two colour axes, of Oklab.
+@derive(Copy)
+priv struct Lab { l: f32, a: f32, b: f32 }
+
+@budget(max_heap_allocs: 0)
+priv fn cube_root(x: f32) -> f32 { if x > 0.0 { std.f32.pow(x, 1.0 / 3.0) } else { 0.0 } }
+
+@budget(max_heap_allocs: 0)
+priv fn to_lab(c: ui.Color) -> Lab {
+    let l = cube_root(0.41222147 * c.r + 0.53633254 * c.g + 0.05144599 * c.b)
+    let m = cube_root(0.2119035 * c.r + 0.6806995 * c.g + 0.10739696 * c.b)
+    let s = cube_root(0.08830246 * c.r + 0.28171884 * c.g + 0.6299787 * c.b)
+    Lab {
+        l: 0.21045426 * l + 0.7936178 * m - 0.004072047 * s
+        a: 1.9779985 * l - 2.4285922 * m + 0.4505937 * s
+        b: 0.025904037 * l + 0.78277177 * m - 0.80867577 * s
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn from_lab(c: Lab, alpha: f32) -> ui.Color {
+    let l = c.l + 0.39633778 * c.a + 0.21580376 * c.b
+    let m = c.l - 0.105561346 * c.a - 0.06385417 * c.b
+    let s = c.l - 0.08948418 * c.a - 1.2914855 * c.b
+    let (l3, m3, s3) = (l * l * l, m * m * m, s * s * s)
+    ui.Color {
+        r: ui.clamp01(4.0767417 * l3 - 3.3077116 * m3 + 0.23096994 * s3)
+        g: ui.clamp01(-1.268438 * l3 + 2.6097574 * m3 - 0.34131938 * s3)
+        b: ui.clamp01(-0.0041960863 * l3 - 0.7034186 * m3 + 1.7076147 * s3)
+        a: ui.clamp01(alpha)
+    }
+}
+
+/// `a` at 0, `b` at 1, in steps that look even. The straight line between two hues runs near grey; this pushes the
+/// middle back out to the strength of its ends.
+@budget(max_heap_allocs: 0)
+pub fn mix_colour(a: ui.Color, b: ui.Color, t: f32) -> ui.Color {
+    if !(t > 0.0) || a == b { return a }
+    if t >= 1.0 { return b }
+    let x = to_lab(a)
+    let y = to_lab(b)
+    let ma = lerp(x.a, y.a, t)
+    let mb = lerp(x.b, y.b, t)
+    let have = std.f32.sqrt(ma * ma + mb * mb)
+    let want = lerp(std.f32.sqrt(x.a * x.a + x.b * x.b), std.f32.sqrt(y.a * y.a + y.b * y.b), t)
+    let push = if have > 0.004 { std.num.min<f32>(want / have, 6.0) } else { 1.0 }
+    from_lab(Lab { l: lerp(x.l, y.l, t), a: ma * push, b: mb * push }, lerp(a.a, b.a, t))
+}

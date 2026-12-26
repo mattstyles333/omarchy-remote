@@ -1,0 +1,844 @@
+namespace remote_daemon
+
+// Dual-port non-blocking HTTP/1.1 + RFC 6455 WebSocket server.
+// Public port (17842): /health, /v1/pair, /v1/state, /v1/cmd, /v1/ws (NEVER /admin/*).
+// Admin port (17843): /admin/* (requires X-Control-Token on every route).
+
+const MAX_HEADER_BYTES: u64 = 8192
+const MAX_BODY_BYTES: u64 = 65536
+const MAX_CONNS: u64 = 32
+const MAX_ACCEPTS_PER_TICK: u64 = 8
+const MAX_READ_ITERS: u64 = 16
+const MAX_WRITE_ITERS: u64 = 16
+const MAX_IDLE_TICKS: u32 = 600
+
+@derive(std.Json)
+priv struct RevokeReq {
+    pub id: str = ""
+}
+
+@derive(std.Json)
+priv struct ActivePairJson {
+    pub code: str = ""
+    pub uri: str = ""
+    pub expires_in: i64 = 0
+}
+
+@derive(std.Json)
+priv struct AdminStatusResp {
+    pub running: bool = true
+    pub host: str = ""
+    pub port: u16 = 17842
+    pub tunnel_state: str = "down"
+    pub tunnel_url: str = ""
+    pub lan_url: str = ""
+    pub connected_count: u64 = 0
+    pub paired_count: u64 = 0
+    pub uinput_ready: bool = false
+    pub active_pair: Option<ActivePairJson> = .None
+}
+
+@derive(std.Json)
+priv struct PairStartResp {
+    pub code: str = ""
+    pub uri: str = ""
+    pub expires_in: i64 = 300
+    pub url: str = ""
+}
+
+@derive(std.Json)
+priv struct AdminDeviceJson {
+    pub id: str = ""
+    pub name: str = ""
+    pub connected: bool = false
+    pub last_seen_at: i64 = 0
+}
+
+@derive(std.Json)
+priv struct AdminDevicesResp {
+    pub devices: Vec<AdminDeviceJson> = []
+}
+
+@derive(std.Json)
+priv struct AdminTunnelResp {
+    pub ok: bool = true
+    pub tunnel_state: str = "down"
+    pub tunnel_url: str = ""
+}
+
+@derive(std.Json)
+priv struct HealthResp {
+    pub ok: bool = true
+    pub app: str = "omarchy-remote"
+    pub version: str = "0.1.0"
+    pub host: str = ""
+}
+
+priv struct Conn {
+    fd: std.os.Fd
+    rx: std.bytes.Bytes
+    tx: std.bytes.Bytes
+    tx_off: u64
+    header_end: Option<u64>
+    content_len: u64
+    responding: bool
+    is_ws: bool
+    device_id: str
+    idle_ticks: u32
+}
+
+pub struct Server {
+    pub pub_listener: std.os.Fd
+    pub adm_listener: std.os.Fd
+    pub pub_port: u16
+    pub adm_port: u16
+    pub pub_conns: Vec<Conn>
+    pub adm_conns: Vec<Conn>
+    pub last_broadcast: i64
+}
+
+priv fn bind_loopback(port: u16) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    let addr = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, port)
+    let opts = std.sys.ListenOptions { reuse_addr: true, reuse_port: false, backlog: 32 }
+    let fd = std.sys.Net.listen(addr, opts)?
+    std.sys.Net.set_nonblocking(fd, true) catch {
+        e => {
+            std.sys.Net.close_quiet(move fd)
+            fail e
+        },
+    }
+    fd
+}
+
+pub fn Server.bind(pub_port: u16, adm_port: u16) -> Server needs { std.sys.Net } fails { std.sys.IoError } {
+    let pl = bind_loopback(pub_port)?
+    let al = bind_loopback(adm_port) catch {
+        e => {
+            std.sys.Net.close_quiet(move pl)
+            fail e
+        },
+    }
+    Server {
+        pub_listener: pl
+        adm_listener: al
+        pub_port: pub_port
+        adm_port: adm_port
+        pub_conns: []
+        adm_conns: []
+        last_broadcast: 0
+    }
+}
+
+pub fn Server.close(move s: Server) needs { std.sys.Net } {
+    let Server { pub_listener, adm_listener, pub_port: _, adm_port: _, pub_conns, adm_conns, last_broadcast: _ } = s
+    pub_conns.drain_with { move c => std.sys.Net.close_quiet(move c.fd) }
+    adm_conns.drain_with { move c => std.sys.Net.close_quiet(move c.fd) }
+    std.sys.Net.close_quiet(move pub_listener)
+    std.sys.Net.close_quiet(move adm_listener)
+}
+
+priv fn find_header_end(buf: [u8]) -> Option<u64> {
+    if buf.len() < 4 {
+        return .None
+    }
+    for i in 0..(buf.len() - 3) {
+        if buf[i] == '\r' && buf[i + 1] == '\n' && buf[i + 2] == '\r' && buf[i + 3] == '\n' {
+            return .Some(i + 4)
+        }
+    }
+    .None
+}
+
+priv fn lower_str(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 'A' && b <= 'Z' {
+            out.push_byte(b + 32)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() ?? s
+}
+
+priv fn parse_http_headers(hdr_text: str) -> (str, str, Map<str, str>, u64) {
+    let lines = hdr_text.split("\r\n")
+    let method = ""
+    let target = ""
+    if lines.len() > 0 {
+        let req = lines[0].split(" ")
+        if req.len() >= 1 { method = req[0].clone() }
+        if req.len() >= 2 { target = req[1].clone() }
+    }
+    let headers: Map<str, str> = Map.new()
+    let content_len: u64 = 0
+    for i in 1..lines.len() {
+        let line = lines[i]
+        let colon = line.find(":") catch {
+            NotFound => continue,
+        }
+        let k = lower_str(line[0..colon].trim())
+        let v = line[(colon + 1)..line.len()].trim()
+        if k == "content-length" {
+            content_len = std.num.parse_u64(v) catch {
+                std.Malformed { .. } => 0,
+                std.Overflow { .. } => 0,
+            }
+        }
+        headers.insert(k, v)
+    }
+    (method, target, headers, content_len)
+}
+
+priv fn split_target(target: str) -> (str, str) {
+    let q = target.find("?") catch {
+        NotFound => return (target.clone(), ""),
+    }
+    (target[0..q].clone(), target[(q + 1)..target.len()].clone())
+}
+
+priv fn query_param(query: str, name: str) -> str {
+    if query.is_empty() {
+        return ""
+    }
+    let parts = query.split("&")
+    for i in 0..parts.len() {
+        let kv = parts[i]
+        let eq = kv.find("=") catch {
+            NotFound => continue,
+        }
+        if kv[0..eq] == name {
+            return kv[(eq + 1)..kv.len()].clone()
+        }
+    }
+    ""
+}
+
+priv fn extract_bearer(headers: Map<str, str>, query: str) -> str {
+    let auth = headers.lookup("authorization") ?? ""
+    let lauth = lower_str(auth)
+    if lauth.starts_with("bearer ") {
+        return auth[7..auth.len()].trim()
+    }
+    query_param(query, "token")
+}
+
+priv fn begin_json(mut conn: Conn, status: str, body: str) {
+    conn.tx.clear()
+    conn.tx_off = 0
+    conn.tx.push_str("HTTP/1.1 $status\r\n")
+    conn.tx.push_str("Content-Type: application/json\r\n")
+    conn.tx.push_str("Content-Length: ${body.len()}\r\n")
+    conn.tx.push_str("Connection: close\r\n\r\n")
+    conn.tx.push_str(body)
+    conn.responding = true
+}
+
+priv fn begin_ws_upgrade(mut conn: Conn, client_key: str) {
+    let accept = ws_accept_key(client_key)
+    conn.tx.clear()
+    conn.tx_off = 0
+    conn.tx.push_str("HTTP/1.1 101 Switching Protocols\r\n")
+    conn.tx.push_str("Upgrade: websocket\r\n")
+    conn.tx.push_str("Connection: Upgrade\r\n")
+    conn.tx.push_str("Sec-WebSocket-Accept: $accept\r\n\r\n")
+    conn.is_ws = true
+    conn.responding = false
+    conn.rx.clear()
+}
+
+priv fn queue_ws_bytes(mut conn: Conn, frame: Vec<u8>) {
+    conn.tx.push_bytes(frame.view_of())
+}
+
+priv fn drain_rx_prefix(mut rx: std.bytes.Bytes, n: u64) {
+    let data = rx.view_of()
+    if n >= data.len() {
+        rx.clear()
+        return
+    }
+    let rest = data[n..data.len()]
+    let kept = std.bytes.Bytes.with_capacity(rest.len())
+    kept.push_bytes(rest)
+    rx = kept
+}
+
+priv fn flush_tx(mut conn: Conn) -> bool needs { std.sys.Net } {
+    for _ in 0..MAX_WRITE_ITERS {
+        if conn.tx_off >= conn.tx.len() {
+            if conn.is_ws {
+                conn.tx.clear()
+                conn.tx_off = 0
+                return true
+            }
+            return false
+        }
+        let n = std.sys.Net.send_from(conn.fd, conn.tx, conn.tx_off) catch {
+            std.sys.IoError { kind, .. } => {
+                if kind is .WouldBlock {
+                    return true
+                }
+                return false
+            },
+        }
+        if n == 0 {
+            return false
+        }
+        conn.tx_off += n
+        conn.idle_ticks = 0
+        if conn.tx_off >= conn.tx.len() {
+            if conn.is_ws {
+                conn.tx.clear()
+                conn.tx_off = 0
+                return true
+            }
+            return false
+        }
+    }
+    true
+}
+
+priv fn accept_loop(listener: std.os.Fd, mut conns: Vec<Conn>) needs { std.sys.Net } {
+    for _ in 0..MAX_ACCEPTS_PER_TICK {
+        let client = std.sys.Net.accept_nonblocking(listener) catch {
+            std.sys.IoError { .. } => break,
+        }
+        if conns.len() >= MAX_CONNS {
+            std.sys.Net.close_quiet(move client)
+            continue
+        }
+        std.sys.Net.set_nonblocking(client, true) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Net.close_quiet(move client)
+                continue
+            },
+        }
+        conns.push(Conn {
+            fd: client
+            rx: std.bytes.Bytes.with_capacity(1024)
+            tx: std.bytes.Bytes.new()
+            tx_off: 0
+            header_end: .None
+            content_len: 0
+            responding: false
+            is_ws: false
+            device_id: ""
+            idle_ticks: 0
+        })
+    }
+}
+
+priv fn count_connected(conns: Vec<Conn>) -> u64 {
+    let n: u64 = 0
+    for i in 0..conns.len() {
+        if conns[i].is_ws {
+            n += 1
+        }
+    }
+    n
+}
+
+priv fn is_device_connected(conns: Vec<Conn>, id: str) -> bool {
+    for i in 0..conns.len() {
+        if conns[i].is_ws && conns[i].device_id == id {
+            return true
+        }
+    }
+    false
+}
+
+priv fn broadcast_state(mut conns: Vec<Conn>, st: remote_proto.HostState) {
+    let ev = remote_proto.ServerEvent { kind: "state", state: .Some(st.clone()) }
+    let json = remote_proto.encode_event(ev)
+    let frame = encode_ws_text(json)
+    for i in 0..conns.len() {
+        if conns[i].is_ws {
+            conns[i].tx.push_bytes(frame.view_of())
+        }
+    }
+}
+
+priv fn handle_public_request(
+    mut conn: Conn,
+    method: str,
+    target: str,
+    headers: Map<str, str>,
+    body: str,
+    mut auth: AuthState,
+    mut ctrl: ControlState,
+    tunnel: TunnelState,
+) -> bool needs { std.sys.Fs, OrC } {
+    let (path, query) = split_target(target)
+
+    if method == "GET" && path == "/health" {
+        let resp = HealthResp { ok: true, host: ctrl.host.clone() }
+        begin_json(mut conn, "200 OK", std.json.encode(resp))
+        return false
+    }
+
+    if method == "POST" && path == "/v1/pair" {
+        let req = std.json.decode<remote_proto.PairRequest>(body) catch {
+            std.json.Bad { .. } => {
+                begin_json(mut conn, "400 Bad Request", "{\"ok\":false,\"error\":\"bad_json\"}")
+                return false
+            },
+        }
+        let resp = auth.redeem_pair(req.pair_code, req.device_name, ctrl.host)
+        let status = if resp.ok { "200 OK" } else { "401 Unauthorized" }
+        begin_json(mut conn, status, remote_proto.encode_pair_resp(resp))
+        return false
+    }
+
+    // All remaining /v1/* routes require a valid bearer token
+    let token = extract_bearer(headers, query)
+    let dev_id = auth.verify_device(token)
+    let .Some(did) = dev_id else {
+        begin_json(mut conn, "401 Unauthorized", "{\"ok\":false,\"error\":\"unauthorized\"}")
+        return false
+    }
+
+    if method == "GET" && path == "/v1/state" {
+        let st = ctrl.get_state(tunnel.best_url())
+        begin_json(mut conn, "200 OK", remote_proto.encode_state(st))
+        return false
+    }
+
+    if method == "POST" && path == "/v1/cmd" {
+        let cmd = std.json.decode<remote_proto.RemoteCommand>(body) catch {
+            std.json.Bad { .. } => {
+                begin_json(mut conn, "400 Bad Request", "{\"ok\":false,\"error\":\"bad_json\"}")
+                return false
+            },
+        }
+        let (resp, mutated) = ctrl.exec_cmd(cmd, tunnel.best_url())
+        begin_json(mut conn, "200 OK", remote_proto.encode_cmd_resp(resp))
+        return mutated
+    }
+
+    if method == "GET" && path == "/v1/ws" {
+        let ws_key = headers.lookup("sec-websocket-key") ?? ""
+        if ws_key.is_empty() {
+            begin_json(mut conn, "400 Bad Request", "{\"ok\":false,\"error\":\"missing_ws_key\"}")
+            return false
+        }
+        conn.device_id = did
+        begin_ws_upgrade(mut conn, ws_key)
+        let st = ctrl.get_state(tunnel.best_url())
+        let ev = remote_proto.ServerEvent { kind: "state", state: .Some(st.clone()) }
+        queue_ws_bytes(mut conn, encode_ws_text(remote_proto.encode_event(ev)))
+        return false
+    }
+
+    // Explicitly 404 anything else (including /admin/* on public port)
+    begin_json(mut conn, "404 Not Found", "{\"ok\":false,\"error\":\"not_found\"}")
+    false
+}
+
+priv fn handle_admin_request(
+    mut conn: Conn,
+    method: str,
+    target: str,
+    headers: Map<str, str>,
+    body: str,
+    pub_port: u16,
+    mut auth: AuthState,
+    ctrl: ControlState,
+    mut tunnel: TunnelState,
+    mut pub_conns: Vec<Conn>,
+) needs { std.sys.Fs, std.sys.Net, OrC } {
+    let tok = headers.lookup("x-control-token") ?? ""
+    if !auth.verify_control(tok) {
+        begin_json(mut conn, "401 Unauthorized", "{\"ok\":false,\"error\":\"unauthorized\"}")
+        return
+    }
+
+    let (path, _query) = split_target(target)
+
+    if method == "GET" && path == "/admin/status" {
+        let ap_json: Option<ActivePairJson> = match auth.current_pair() {
+            .Some((ap, exp)) => .Some(ActivePairJson { code: ap.code, uri: ap.uri, expires_in: exp })
+            .None => .None
+        }
+        let resp = AdminStatusResp {
+            running: true
+            host: ctrl.host.clone()
+            port: pub_port
+            tunnel_state: tunnel.state.clone()
+            tunnel_url: tunnel.url.clone()
+            lan_url: tunnel.lan_url.clone()
+            connected_count: count_connected(pub_conns)
+            paired_count: auth.devices.len()
+            uinput_ready: ctrl.uinput_fd >= 0
+            active_pair: ap_json
+        }
+        begin_json(mut conn, "200 OK", std.json.encode(resp))
+        return
+    }
+
+    if method == "POST" && path == "/admin/pair/start" {
+        let base_url = tunnel.best_url()
+        let ap = auth.start_pair(base_url, ctrl.host)
+        let resp = PairStartResp {
+            code: ap.code
+            uri: ap.uri
+            expires_in: PAIR_TTL_SECS
+            url: base_url
+        }
+        begin_json(mut conn, "200 OK", std.json.encode(resp))
+        return
+    }
+
+    if method == "POST" && path == "/admin/pair/cancel" {
+        auth.cancel_pair()
+        begin_json(mut conn, "200 OK", "{\"ok\":true}")
+        return
+    }
+
+    if method == "GET" && path == "/admin/devices" {
+        let list: Vec<AdminDeviceJson> = []
+        for i in 0..auth.devices.len() {
+            let d = auth.devices[i].clone()
+            list.push(AdminDeviceJson {
+                id: d.id.clone()
+                name: d.name
+                connected: is_device_connected(pub_conns, d.id)
+                last_seen_at: d.last_seen_at
+            })
+        }
+        let resp = AdminDevicesResp { devices: list }
+        begin_json(mut conn, "200 OK", std.json.encode(resp))
+        return
+    }
+
+    if method == "POST" && path == "/admin/devices/revoke" {
+        let req = std.json.decode<RevokeReq>(body) catch {
+            std.json.Bad { .. } => {
+                begin_json(mut conn, "400 Bad Request", "{\"ok\":false,\"error\":\"bad_json\"}")
+                return
+            },
+        }
+        let _ = auth.revoke_device(req.id)
+        // Drop active WS connections for revoked device
+        let kept: Vec<Conn> = []
+        let old = std.mem.take(mut pub_conns)
+        old.drain_with { move c =>
+            if c.device_id == req.id {
+                std.sys.Net.close_quiet(move c.fd)
+            } else {
+                kept.push(move c)
+            }
+        }
+        kept.drain_with { move c => pub_conns.push(move c) }
+        begin_json(mut conn, "200 OK", "{\"ok\":true}")
+        return
+    }
+
+    if method == "POST" && path == "/admin/tunnel/start" {
+        tunnel.start()
+        let resp = AdminTunnelResp {
+            ok: tunnel.state == "up"
+            tunnel_state: tunnel.state.clone()
+            tunnel_url: tunnel.url.clone()
+        }
+        begin_json(mut conn, "200 OK", std.json.encode(resp))
+        return
+    }
+
+    if method == "POST" && path == "/admin/tunnel/stop" {
+        tunnel.stop()
+        let resp = AdminTunnelResp {
+            ok: true
+            tunnel_state: tunnel.state.clone()
+            tunnel_url: ""
+        }
+        begin_json(mut conn, "200 OK", std.json.encode(resp))
+        return
+    }
+
+    if method == "POST" && path == "/admin/disconnect" {
+        let kept: Vec<Conn> = []
+        let old = std.mem.take(mut pub_conns)
+        old.drain_with { move c =>
+            if c.is_ws {
+                std.sys.Net.close_quiet(move c.fd)
+            } else {
+                kept.push(move c)
+            }
+        }
+        kept.drain_with { move c => pub_conns.push(move c) }
+        begin_json(mut conn, "200 OK", "{\"ok\":true}")
+        return
+    }
+
+    begin_json(mut conn, "404 Not Found", "{\"ok\":false,\"error\":\"not_found\"}")
+}
+
+priv fn advance_ws_read(
+    mut conn: Conn,
+    mut ctrl: ControlState,
+    tunnel: TunnelState,
+) -> (bool, bool) needs { std.sys.Net, OrC } {
+    let mutated = false
+    for _ in 0..MAX_READ_ITERS {
+        let n = std.sys.Net.recv_upto(conn.fd, mut conn.rx, 8192) catch {
+            std.sys.IoError { kind, .. } => {
+                if kind is .WouldBlock {
+                    break
+                }
+                return (false, mutated)
+            },
+        }
+        if n == 0 {
+            return (false, mutated)
+        }
+        conn.idle_ticks = 0
+    }
+
+    loop {
+        match decode_ws_frame(conn.rx.view_of()) {
+            .Incomplete => break,
+            .TooLarge => {
+                queue_ws_bytes(mut conn, encode_ws_close())
+                let _ = flush_tx(mut conn)
+                return (false, mutated)
+            },
+            .ProtocolError => return (false, mutated),
+            .Frame(frame) => {
+                drain_rx_prefix(mut conn.rx, frame.consumed)
+                if frame.opcode == WS_OP_CLOSE {
+                    queue_ws_bytes(mut conn, encode_ws_close())
+                    let _ = flush_tx(mut conn)
+                    return (false, mutated)
+                } else if frame.opcode == WS_OP_PING {
+                    queue_ws_bytes(mut conn, encode_ws_pong(frame.payload.view_of()))
+                } else if frame.opcode == WS_OP_TEXT {
+                    let txt = std.text.from_utf8_slice(frame.payload.view_of()) catch {
+                        std.Malformed { .. } => {
+                            queue_ws_bytes(mut conn, encode_ws_close())
+                            let _ = flush_tx(mut conn)
+                            return (false, mutated)
+                        },
+                    }
+                    if !txt.is_empty() {
+                        let cmd = std.json.decode<remote_proto.RemoteCommand>(txt) catch {
+                            std.json.Bad { .. } => remote_proto.RemoteCommand { op: "" },
+                        }
+                        if cmd.op == "ping" {
+                            let ev = remote_proto.ServerEvent { kind: "pong", ts: cmd.ts }
+                            queue_ws_bytes(mut conn, encode_ws_text(remote_proto.encode_event(ev)))
+                        } else if cmd.op == "clip_get" {
+                            let (resp, _m) = ctrl.exec_cmd(cmd, tunnel.best_url())
+                            let ev = remote_proto.ServerEvent {
+                                kind: if resp.ok { "clipboard" } else { "error" }
+                                text: resp.text
+                                error: resp.error
+                            }
+                            queue_ws_bytes(mut conn, encode_ws_text(remote_proto.encode_event(ev)))
+                        } else if !cmd.op.is_empty() {
+                            let (resp, m) = ctrl.exec_cmd(cmd, tunnel.best_url())
+                            if m {
+                                mutated = true
+                            }
+                            if !resp.ok {
+                                let ev = remote_proto.ServerEvent { kind: "error", error: resp.error }
+                                queue_ws_bytes(mut conn, encode_ws_text(remote_proto.encode_event(ev)))
+                            }
+                        }
+                    }
+                }
+            },
+        }
+    }
+
+    let alive = flush_tx(mut conn)
+    (alive, mutated)
+}
+
+pub fn Server.poll_once(
+    mut s: Server,
+    mut auth: AuthState,
+    mut ctrl: ControlState,
+    mut tunnel: TunnelState,
+) -> bool needs { std.sys.Net, std.sys.Fs, OrC } {
+    let did_work = false
+    let any_mutated = false
+
+    accept_loop(s.pub_listener, mut s.pub_conns)
+    accept_loop(s.adm_listener, mut s.adm_conns)
+
+    // Poll public connections (HTTP + WS)
+    let pub_pending = std.mem.take(mut s.pub_conns)
+    let pub_kept: Vec<Conn> = []
+    pub_pending.drain_with { move conn =>
+        let alive = true
+        if conn.is_ws {
+            let (ws_alive, m) = advance_ws_read(mut conn, mut ctrl, tunnel)
+            alive = ws_alive
+            if m { any_mutated = true; did_work = true }
+        } else if conn.responding {
+            alive = flush_tx(mut conn)
+            did_work = true
+        } else {
+            let max_total = MAX_HEADER_BYTES + MAX_BODY_BYTES
+            for _ in 0..MAX_READ_ITERS {
+                let rem = max_total - conn.rx.len()
+                if rem == 0 {
+                    begin_json(mut conn, "413 Payload Too Large", "{\"ok\":false,\"error\":\"too_large\"}")
+                    alive = flush_tx(mut conn)
+                    break
+                }
+                let n = std.sys.Net.recv_upto(conn.fd, mut conn.rx, rem) catch {
+                    std.sys.IoError { kind, .. } => {
+                        if kind is .WouldBlock { break }
+                        alive = false
+                        break
+                    },
+                }
+                if n == 0 {
+                    alive = false
+                    break
+                }
+                did_work = true
+                conn.idle_ticks = 0
+                if conn.header_end.is_none() {
+                    if find_header_end(conn.rx.view_of()) is .Some(end_idx) {
+                        conn.header_end = .Some(end_idx)
+                        let htxt = std.text.from_utf8_slice(conn.rx.view_of()[0..(end_idx - 4)]) catch {
+                            std.Malformed { .. } => {
+                                begin_json(mut conn, "400 Bad Request", "{\"error\":\"invalid_utf8\"}")
+                                alive = flush_tx(mut conn)
+                                break
+                            },
+                        }
+                        let (_m, _t, _h, clen) = parse_http_headers(htxt)
+                        conn.content_len = clen
+                    }
+                }
+                if conn.header_end is .Some(end_idx) {
+                    if conn.rx.len() >= end_idx + conn.content_len {
+                        let htxt = std.text.from_utf8_slice(conn.rx.view_of()[0..(end_idx - 4)]) catch {
+                            std.Malformed { .. } => {
+                                begin_json(mut conn, "400 Bad Request", "{\"error\":\"invalid_utf8\"}")
+                                alive = flush_tx(mut conn)
+                                break
+                            },
+                        }
+                        let body = std.text.from_utf8_slice(conn.rx.view_of()[end_idx..(end_idx + conn.content_len)]) catch {
+                            std.Malformed { .. } => {
+                                begin_json(mut conn, "400 Bad Request", "{\"error\":\"invalid_utf8\"}")
+                                alive = flush_tx(mut conn)
+                                break
+                            },
+                        }
+                        let (method, target, headers, _clen) = parse_http_headers(htxt)
+                        let m = handle_public_request(mut conn, method, target, headers, body, mut auth, mut ctrl, tunnel)
+                        if m { any_mutated = true }
+                        alive = flush_tx(mut conn)
+                        break
+                    }
+                }
+            }
+            if alive && !conn.is_ws && !conn.responding {
+                conn.idle_ticks += 1
+                if conn.idle_ticks > MAX_IDLE_TICKS { alive = false }
+            }
+        }
+        if alive {
+            pub_kept.push(move conn)
+        } else {
+            std.sys.Net.close_quiet(move conn.fd)
+        }
+    }
+    pub_kept.drain_with { move c => s.pub_conns.push(move c) }
+
+    // Poll admin connections (HTTP only, requires X-Control-Token)
+    let adm_pending = std.mem.take(mut s.adm_conns)
+    let adm_kept: Vec<Conn> = []
+    adm_pending.drain_with { move conn =>
+        let alive = true
+        if conn.responding {
+            alive = flush_tx(mut conn)
+            did_work = true
+        } else {
+            let max_total = MAX_HEADER_BYTES + MAX_BODY_BYTES
+            for _ in 0..MAX_READ_ITERS {
+                let rem = max_total - conn.rx.len()
+                if rem == 0 {
+                    begin_json(mut conn, "413 Payload Too Large", "{\"ok\":false,\"error\":\"too_large\"}")
+                    alive = flush_tx(mut conn)
+                    break
+                }
+                let n = std.sys.Net.recv_upto(conn.fd, mut conn.rx, rem) catch {
+                    std.sys.IoError { kind, .. } => {
+                        if kind is .WouldBlock { break }
+                        alive = false
+                        break
+                    },
+                }
+                if n == 0 {
+                    alive = false
+                    break
+                }
+                did_work = true
+                conn.idle_ticks = 0
+                if conn.header_end.is_none() {
+                    if find_header_end(conn.rx.view_of()) is .Some(end_idx) {
+                        conn.header_end = .Some(end_idx)
+                        let htxt = std.text.from_utf8_slice(conn.rx.view_of()[0..(end_idx - 4)]) catch {
+                            std.Malformed { .. } => {
+                                begin_json(mut conn, "400 Bad Request", "{\"error\":\"invalid_utf8\"}")
+                                alive = flush_tx(mut conn)
+                                break
+                            },
+                        }
+                        let (_m, _t, _h, clen) = parse_http_headers(htxt)
+                        conn.content_len = clen
+                    }
+                }
+                if conn.header_end is .Some(end_idx) {
+                    if conn.rx.len() >= end_idx + conn.content_len {
+                        let htxt = std.text.from_utf8_slice(conn.rx.view_of()[0..(end_idx - 4)]) catch {
+                            std.Malformed { .. } => {
+                                begin_json(mut conn, "400 Bad Request", "{\"error\":\"invalid_utf8\"}")
+                                alive = flush_tx(mut conn)
+                                break
+                            },
+                        }
+                        let body = std.text.from_utf8_slice(conn.rx.view_of()[end_idx..(end_idx + conn.content_len)]) catch {
+                            std.Malformed { .. } => {
+                                begin_json(mut conn, "400 Bad Request", "{\"error\":\"invalid_utf8\"}")
+                                alive = flush_tx(mut conn)
+                                break
+                            },
+                        }
+                        let (method, target, headers, _clen) = parse_http_headers(htxt)
+                        handle_admin_request(mut conn, method, target, headers, body, s.pub_port, mut auth, ctrl, mut tunnel, mut s.pub_conns)
+                        alive = flush_tx(mut conn)
+                        break
+                    }
+                }
+            }
+            if alive && !conn.responding {
+                conn.idle_ticks += 1
+                if conn.idle_ticks > MAX_IDLE_TICKS { alive = false }
+            }
+        }
+        if alive {
+            adm_kept.push(move conn)
+        } else {
+            std.sys.Net.close_quiet(move conn.fd)
+        }
+    }
+    adm_kept.drain_with { move c => s.adm_conns.push(move c) }
+
+    // Periodic / mutation state broadcast to connected WS clients
+    let now = c_now_unix()
+    if count_connected(s.pub_conns) > 0 && (any_mutated || (now - s.last_broadcast) >= 2) {
+        let st = ctrl.get_state(tunnel.best_url())
+        broadcast_state(mut s.pub_conns, st)
+        s.last_broadcast = now
+    }
+
+    did_work
+}

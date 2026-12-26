@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <issue id="NewApi">
+        <ignore path="src/main/java/org/bloodlang/ui/BloodView.java" />
+    </issue>
+    <issue id="WrongConstant">
+        <ignore path="src/main/java/org/bloodlang/ui/BloodView.java" />
+    </issue>
+</lint>
