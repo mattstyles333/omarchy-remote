@@ -1,0 +1,30 @@
+/// The three type families, as APK assets under `next/src/main/assets/fonts/`. Each file has a weight axis, so one file
+/// serves its light, plain and strong faces.
+namespace kit
+
+const SIGNAL_LIGHT: u8 = 16u8
+const SIGNAL_PLAIN: u8 = 17u8
+const SIGNAL_STRONG: u8 = 18u8
+const LAND_LIGHT: u8 = 19u8
+const LAND_PLAIN: u8 = 20u8
+const LAND_STRONG: u8 = 21u8
+const GLASS_PLAIN: u8 = 22u8
+const GLASS_MEDIUM: u8 = 23u8
+
+priv const SIGNAL_FILE: str = "fonts/signal.ttf"
+priv const LAND_FILE: str = "fonts/land.ttf"
+priv const GLASS_FILE: str = "fonts/glass.ttf"
+
+/// Binds every face for `handle`. Call it once, before the first frame. False if one didn't bind; that text then shows
+/// in Android's own face.
+pub fn fonts(handle: u64) -> bool needs { ui.WindowHost } {
+    let a = ui.android.font(handle, SIGNAL_LIGHT, SIGNAL_FILE, 300u16, false)
+    let b = ui.android.font(handle, SIGNAL_PLAIN, SIGNAL_FILE, 400u16, false)
+    let c = ui.android.font(handle, SIGNAL_STRONG, SIGNAL_FILE, 500u16, false)
+    let d = ui.android.font(handle, LAND_LIGHT, LAND_FILE, 250u16, false)
+    let e = ui.android.font(handle, LAND_PLAIN, LAND_FILE, 400u16, false)
+    let f = ui.android.font(handle, LAND_STRONG, LAND_FILE, 600u16, false)
+    let g = ui.android.font(handle, GLASS_PLAIN, GLASS_FILE, 400u16, false)
+    let h = ui.android.font(handle, GLASS_MEDIUM, GLASS_FILE, 500u16, false)
+    a && b && c && d && e && f && g && h
+}
