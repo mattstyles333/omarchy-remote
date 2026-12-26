@@ -260,14 +260,16 @@ function drawFormatBits(modules, isFunc, mask) {
   var size = modules.length
   var bits = bchFormatBits(mask)
   var i
-  for (i = 0; i <= 5; i++) setFunc(modules, isFunc, 8, i, ((bits >> i) & 1) === 1)
-  setFunc(modules, isFunc, 8, 7, ((bits >> 6) & 1) === 1)
+  // Copy 1: around top-left finder (bit 0 at (0,8) .. bit 14 at (8,0))
+  for (i = 0; i <= 5; i++) setFunc(modules, isFunc, i, 8, ((bits >> i) & 1) === 1)
+  setFunc(modules, isFunc, 7, 8, ((bits >> 6) & 1) === 1)
   setFunc(modules, isFunc, 8, 8, ((bits >> 7) & 1) === 1)
-  setFunc(modules, isFunc, 7, 8, ((bits >> 8) & 1) === 1)
-  for (i = 9; i < 15; i++) setFunc(modules, isFunc, 14 - i, 8, ((bits >> i) & 1) === 1)
+  setFunc(modules, isFunc, 8, 7, ((bits >> 8) & 1) === 1)
+  for (i = 9; i < 15; i++) setFunc(modules, isFunc, 8, 14 - i, ((bits >> i) & 1) === 1)
 
-  for (i = 0; i < 8; i++) setFunc(modules, isFunc, size - 1 - i, 8, ((bits >> i) & 1) === 1)
-  for (i = 8; i < 15; i++) setFunc(modules, isFunc, 8, size - 15 + i, ((bits >> i) & 1) === 1)
+  // Copy 2: top-right horizontal (bits 0..7) + bottom-left vertical (bits 8..14)
+  for (i = 0; i < 8; i++) setFunc(modules, isFunc, 8, size - 1 - i, ((bits >> i) & 1) === 1)
+  for (i = 8; i < 15; i++) setFunc(modules, isFunc, size - 15 + i, 8, ((bits >> i) & 1) === 1)
   setFunc(modules, isFunc, size - 8, 8, true) // Always dark module
 }
 

@@ -94,7 +94,7 @@ class MainActivity : Activity() {
         Bridge.activity = this
         pushPrefs()
         remote.pushCurrentConn()
-        if (prefs.isPaired) {
+        if (prefs.isPaired && !remote.isPairing) {
             remote.connect()
         }
     }

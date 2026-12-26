@@ -54,7 +54,7 @@ Column {
   Rectangle {
     anchors.horizontalCenter: parent.horizontalCenter
     visible: root.qrMatrix !== null
-    width: Commons.Style.space(220)
+    width: Commons.Style.space(264)
     height: width
     radius: Commons.Style.space(8)
     color: "#ffffff"
@@ -62,7 +62,7 @@ Column {
     Canvas {
       id: qrCanvas
       anchors.fill: parent
-      anchors.margins: Commons.Style.space(12)
+      anchors.margins: Commons.Style.space(8)
       onPaint: {
         const ctx = getContext("2d")
         ctx.fillStyle = "#ffffff"

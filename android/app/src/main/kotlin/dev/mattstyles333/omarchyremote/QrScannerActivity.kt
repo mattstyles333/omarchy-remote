@@ -8,9 +8,11 @@ import android.content.pm.PackageManager
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ImageFormat
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.SurfaceTexture
+import android.graphics.drawable.GradientDrawable
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
@@ -33,6 +35,7 @@ import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
 import com.google.zxing.MultiFormatReader
 import com.google.zxing.PlanarYUVLuminanceSource
+import com.google.zxing.common.GlobalHistogramBinarizer
 import com.google.zxing.common.HybridBinarizer
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -49,10 +52,20 @@ class QrScannerActivity : Activity() {
     private var cameraDevice: CameraDevice? = null
     private var captureSession: CameraCaptureSession? = null
     private var imageReader: ImageReader? = null
+    private var sensorOrientation = 90
+    private var availableAfModes: IntArray = IntArray(0)
+    private var previewSize: android.util.Size? = null
+    private var lastNonMatchHintAt = 0L
 
     private val delivered = AtomicBoolean(false)
     private val reader = MultiFormatReader().apply {
-        setHints(mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE)))
+        setHints(
+            mapOf(
+                DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
+                DecodeHintType.TRY_HARDER to true,
+                DecodeHintType.ALSO_INVERTED to true,
+            ),
+        )
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -78,6 +91,32 @@ class QrScannerActivity : Activity() {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT,
             ),
+        )
+
+        val cancelBtn = TextView(this).apply {
+            text = "Cancel"
+            setTextColor(Color.parseColor("#F0F2F7"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setPadding(40, 20, 40, 20)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#990A0A0D"))
+                cornerRadius = 48f
+            }
+            setOnClickListener {
+                setResult(RESULT_CANCELED)
+                finish()
+            }
+        }
+        root.addView(
+            cancelBtn,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.END,
+            ).apply {
+                topMargin = 120
+                rightMargin = 48
+            },
         )
 
         statusText = TextView(this).apply {
@@ -160,7 +199,10 @@ class QrScannerActivity : Activity() {
                     openCamera()
                 }
 
-                override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) = Unit
+                override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
+                    val size = previewSize ?: return
+                    configurePreviewTransform(width, height, size.width, size.height)
+                }
                 override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean = true
                 override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
             }
@@ -180,11 +222,19 @@ class QrScannerActivity : Activity() {
         }
 
         val chars = manager.getCameraCharacteristics(cameraId)
+        sensorOrientation = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+        availableAfModes = chars.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: IntArray(0)
         val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
         val yuvSize = map?.getOutputSizes(ImageFormat.YUV_420_888)
             ?.filter { it.width in 640..1920 && it.height in 480..1080 }
             ?.minByOrNull { kotlin.math.abs(it.width * it.height - 1280 * 720) }
             ?: android.util.Size(1280, 720)
+        previewSize = yuvSize
+        runOnUiThread {
+            if (preview.width > 0 && preview.height > 0) {
+                configurePreviewTransform(preview.width, preview.height, yuvSize.width, yuvSize.height)
+            }
+        }
 
         imageReader?.close()
         imageReader = ImageReader.newInstance(yuvSize.width, yuvSize.height, ImageFormat.YUV_420_888, 2).apply {
@@ -217,9 +267,14 @@ class QrScannerActivity : Activity() {
                         height,
                         false,
                     )
-                    val bitmap = BinaryBitmap(HybridBinarizer(source))
-                    val result = runCatching { reader.decodeWithState(bitmap) }.getOrNull()
+                    val hybrid = BinaryBitmap(HybridBinarizer(source))
+                    var result = runCatching { reader.decodeWithState(hybrid) }.getOrNull()
                     reader.reset()
+                    if (result == null) {
+                        val global = BinaryBitmap(GlobalHistogramBinarizer(source))
+                        result = runCatching { reader.decodeWithState(global) }.getOrNull()
+                        reader.reset()
+                    }
                     if (result != null) {
                         handleDecoded(result.text)
                     }
@@ -270,10 +325,17 @@ class QrScannerActivity : Activity() {
                         val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                             addTarget(previewSurface)
                             addTarget(readerSurface)
-                            set(
-                                CaptureRequest.CONTROL_AF_MODE,
-                                CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE,
-                            )
+                            set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
+                            set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                            when {
+                                availableAfModes.contains(CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE) ->
+                                    set(
+                                        CaptureRequest.CONTROL_AF_MODE,
+                                        CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE,
+                                    )
+                                availableAfModes.contains(CaptureRequest.CONTROL_AF_MODE_AUTO) ->
+                                    set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
+                            }
                         }
                         runCatching { session.setRepeatingRequest(req.build(), null, handler) }
                     }
@@ -296,13 +358,38 @@ class QrScannerActivity : Activity() {
         imageReader = null
     }
 
+    private fun configurePreviewTransform(viewW: Int, viewH: Int, bufferW: Int, bufferH: Int) {
+        if (viewW <= 0 || viewH <= 0 || bufferW <= 0 || bufferH <= 0) return
+        val swapped = sensorOrientation == 90 || sensorOrientation == 270
+        val orientedW = if (swapped) bufferH.toFloat() else bufferW.toFloat()
+        val orientedH = if (swapped) bufferW.toFloat() else bufferH.toFloat()
+        val scale = maxOf(viewW / orientedW, viewH / orientedH)
+        val matrix = Matrix()
+        val cx = viewW / 2f
+        val cy = viewH / 2f
+        val scaleX = (orientedW * scale) / viewW
+        val scaleY = (orientedH * scale) / viewH
+        matrix.setScale(scaleX, scaleY, cx, cy)
+        preview.setTransform(matrix)
+    }
+
     private fun handleDecoded(rawText: String) {
-        val uri = runCatching { Uri.parse(rawText.trim()) }.getOrNull() ?: return
-        if (uri.scheme != "omarchy-remote" || uri.host != "pair") return
-        val url = uri.getQueryParameter("u")?.trim().orEmpty()
-        val code = uri.getQueryParameter("c")?.trim().orEmpty()
-        val host = uri.getQueryParameter("n")?.trim().orEmpty()
-        if (url.isBlank() || code.isBlank()) return
+        val uri = runCatching { Uri.parse(rawText.trim()) }.getOrNull()
+        val url = if (uri?.scheme == "omarchy-remote" && uri.host == "pair") {
+            uri.getQueryParameter("u")?.trim().orEmpty()
+        } else {
+            ""
+        }
+        val code = if (url.isNotBlank()) uri?.getQueryParameter("c")?.trim().orEmpty() else ""
+        val host = if (url.isNotBlank()) uri?.getQueryParameter("n")?.trim().orEmpty() else ""
+        if (url.isBlank() || code.isBlank()) {
+            val now = System.currentTimeMillis()
+            if (now - lastNonMatchHintAt > 1500L) {
+                lastNonMatchHintAt = now
+                runOnUiThread { statusText.text = "Not an Omarchy Remote QR" }
+            }
+            return
+        }
         if (!delivered.compareAndSet(false, true)) return
 
         runOnUiThread {
