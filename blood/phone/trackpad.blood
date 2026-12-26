@@ -1,0 +1,59 @@
+/// Screen 1: Trackpad surface + mouse click strip + quick key strip.
+namespace remote_ui
+
+pub fn draw_trackpad(s: RemoteState, mut v: ui.View<Msg>) {
+    let look = s.look
+    let pad_bg = v.style(ui.Style {
+        bg: .Some(look.panel)
+        border: .Some(if (s.pad_active) { look.accent.with_alpha(0.7) } else { look.edge })
+        border_w: if (s.pad_active) { 1.5 } else { 1.0 }
+        radius: look.corner_panel
+        clip_children: true
+    })
+
+    v.col("trackpad", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets { left: 16.0, top: 8.0, right: 16.0, bottom: 12.0 } }) { mut v =>
+        // Large tactile touch pad surface
+        v.stack("pad_surface", ui.Box { w: .Fill, h: .Fill, style: pad_bg }) { mut v =>
+            // Subtle center hairlines for spatial orientation
+            let hair = v.style(ui.Style { bg: .Some(look.edge.with_alpha(0.35)) })
+            v.col("grid_h", ui.Box { w: .Fill, h: .Fill, justify: .Center }) { mut v =>
+                v.rect("hline", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: hair })
+            }
+            v.row("grid_v", ui.Box { w: .Fill, h: .Fill, justify: .Center }) { mut v =>
+                v.rect("vline", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: hair })
+            }
+            // Hint text in the center
+            v.col("hint", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 4.0 }) { mut v =>
+                let label = if (s.pad_active) { "Moving" } else { "Trackpad" }
+                kit.text(mut v, look, "title", .Meta, label, .Soft)
+                kit.text(mut v, look, "sub", .Meta, "1-finger move/tap · 2-finger scroll/right · 3-finger WS", .Soft)
+            }
+            v.decorative()
+        }
+
+        // Tactile mouse button strip + Keyboard toggle
+        v.row("clicks", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            kit.button(mut v, look, "left", "Left", .Quiet, .ClickBtn { btn: "left" })
+            kit.button(mut v, look, "middle", "Mid", .Quiet, .ClickBtn { btn: "middle" })
+            kit.button(mut v, look, "right", "Right", .Quiet, .ClickBtn { btn: "right" })
+            let kbd_weight: kit.Weight = if (s.keyboard_open) { .Filled } else { .Quiet }
+            kit.button(mut v, look, "kbd", "Keys", kbd_weight, .ToggleKeyboard)
+        }
+
+        // Quick key strip
+        v.row("qkeys1", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            kit.button(mut v, look, "esc", "Esc", .Quiet, .TapKey { key: "esc" })
+            kit.button(mut v, look, "tab", "Tab", .Quiet, .TapKey { key: "tab" })
+            kit.button(mut v, look, "super", "Super", .Quiet, .TapKey { key: "super" })
+            kit.button(mut v, look, "bksp", "Bksp", .Quiet, .TapKey { key: "backspace" })
+            kit.button(mut v, look, "enter", "Enter", .Filled, .TapKey { key: "enter" })
+        }
+        v.row("qkeys2", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            kit.button(mut v, look, "kleft", "←", .Quiet, .TapKey { key: "left" })
+            kit.button(mut v, look, "kup", "↑", .Quiet, .TapKey { key: "up" })
+            kit.button(mut v, look, "kdown", "↓", .Quiet, .TapKey { key: "down" })
+            kit.button(mut v, look, "kright", "→", .Quiet, .TapKey { key: "right" })
+            kit.button(mut v, look, "space", "Space", .Quiet, .TapKey { key: "space" })
+        }
+    }
+}

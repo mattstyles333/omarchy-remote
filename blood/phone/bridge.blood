@@ -1,0 +1,82 @@
+/// Shared constants and helpers for the Kotlin <-> Blood bridge (`dev.mattstyles333.omarchyremote.Bridge`).
+namespace remote_ui
+
+pub const SLICE_CONN: i32 = 10
+pub const SLICE_STATE: i32 = 11
+pub const SLICE_CLIPBOARD: i32 = 12
+pub const SLICE_PREFS: i32 = 13
+pub const SLICE_MULTI: i32 = 20
+
+priv fn sixteenths(points: f32) -> u64 {
+    std.num.clamp(points * 16.0, 0.0, 32767.0).to_u64()
+}
+
+/// Packs a rectangle as `(x16 << 48) | (y16 << 32) | (w16 << 16) | h16` in sixteenths of a dp/point.
+/// Returns `0` for an empty or hidden rect.
+pub fn pack_rect(x: f32, y: f32, w: f32, h: f32) -> u64 {
+    if (w <= 0.0 || h <= 0.0) { return 0u64 }
+    (sixteenths(x) << 48) | (sixteenths(y) << 32) | (sixteenths(w) << 16) | sixteenths(h)
+}
+
+pub fn theme_of(wire: str) -> kit.Theme {
+    if (wire == "land") { .Land }
+    else if (wire == "glass") { .Glass }
+    else { .Signal }
+}
+
+pub fn theme_wire(theme: kit.Theme) -> str {
+    match theme {
+        .Signal => "signal"
+        .Land => "land"
+        .Glass => "glass"
+    }
+}
+
+pub fn bridge_cmd_json(cmd: remote_proto.RemoteCommand) -> str {
+    std.json.encode(remote_proto.BridgeCommand { r#do: "cmd", cmd: .Some(cmd.clone()) })
+}
+
+pub fn bridge_action_json(action: str) -> str {
+    std.json.encode(remote_proto.BridgeCommand { r#do: action.clone() })
+}
+
+pub fn bridge_buzz_json(kind: str) -> str {
+    std.json.encode(remote_proto.BridgeCommand { r#do: "buzz", kind: kind.clone() })
+}
+
+pub fn bridge_pair_manual_json(url: str, code: str) -> str {
+    std.json.encode(remote_proto.BridgeCommand { r#do: "pair_manual", url: url.clone(), code: code.clone() })
+}
+
+pub fn bridge_set_pref_json(p: remote_proto.PrefsPayload) -> str {
+    std.json.encode(remote_proto.BridgeCommand {
+        r#do: "set_pref"
+        theme: p.theme.clone()
+        sensitivity: p.sensitivity
+        natural_scroll: p.natural_scroll
+        haptics: p.haptics
+    })
+}
+
+/// Outbound command queue drained once after every event.
+pub struct Out {
+    priv commands: Vec<str> = []
+}
+
+pub fn Out.send_raw(mut o: Out, json: str) {
+    o.commands.push(json.clone())
+}
+
+pub fn Out.send_cmd(mut o: Out, cmd: remote_proto.RemoteCommand) {
+    o.commands.push(bridge_cmd_json(cmd))
+}
+
+pub fn Out.buzz(mut o: Out, kind: str, haptics: bool) {
+    if (haptics) {
+        o.commands.push(bridge_buzz_json(kind))
+    }
+}
+
+pub fn Out.take(mut o: Out) -> Vec<str> {
+    std.mem.replace(mut o.commands, [])
+}

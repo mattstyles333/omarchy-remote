@@ -1,0 +1,237 @@
+/// Shared UI state, messages, and native Android text-editor bindings for Omarchy Remote.
+namespace remote_ui
+
+@derive(Copy, Eq)
+pub enum Tab { Trackpad, Controls, Hyprland, Connect }
+
+pub fn Tab.index(t: Tab) -> u64 {
+    match t {
+        .Trackpad => 0u64
+        .Controls => 1u64
+        .Hyprland => 2u64
+        .Connect => 3u64
+    }
+}
+
+pub fn Tab.from_index(i: u64) -> Tab {
+    match i {
+        1u64 => .Controls
+        2u64 => .Hyprland
+        3u64 => .Connect
+        _ => .Trackpad
+    }
+}
+
+/// Power hold-button item IDs for `kit.hold_button`.
+pub const HOLD_LOCK: u64 = 1u64
+pub const HOLD_DPMS_OFF: u64 = 2u64
+pub const HOLD_SUSPEND: u64 = 3u64
+
+/// UI messages dispatched from view controls to `RemoteApp.on`.
+@derive(Eq)
+pub enum Msg {
+    Noop
+    SelectTab { tab: u64 }
+    ClickBtn { btn: str }
+    TapKey { key: str }
+    ToggleKeyboard
+    ToggleMod { mod_name: str }
+    SendText
+    Shortcut { key: str }
+    MediaAction { action: str }
+    VolDelta { delta: i32 }
+    VolMute
+    BrightDelta { delta: i32 }
+    ClipPush
+    ClipPull
+    PowerWake
+    PowerHold(kit.HoldStep)
+    WsSwitch { ws: i32 }
+    WsDelta { delta: i32 }
+    WinFocus { addr: str }
+    WinFloat
+    WinFullscreen
+    WinClose { addr: str }
+    RunMacro { id: str }
+    PairScan
+    PairManual
+    Reconnect
+    Disconnect
+    Unpair
+    FocusField { name: str }
+    PickTheme { theme: kit.Theme }
+    SensDelta { delta: f64 }
+    ToggleNaturalScroll { on: bool }
+    ToggleHaptics { on: bool }
+}
+
+/// Native Android text fields hosted by `ui.android.Editor`.
+pub struct Fields {
+    priv all: Vec<Field> = []
+}
+
+priv struct Field {
+    name: str
+    editor: ui.android.Editor
+}
+
+priv fn Fields.at(f: Fields, name: str) -> Option<u64> {
+    for i in 0..f.all.len() {
+        if (f.all[i].name == name) { return .Some(i) }
+    }
+    .None
+}
+
+pub fn Fields.text(f: Fields, name: str) -> str {
+    if (f.at(name) is .Some(i)) { f.all[i].editor.value.clone() } else { "" }
+}
+
+pub fn Fields.add(
+    mut f: Fields,
+    name: str,
+    placeholder: str,
+    keyboard: ui.android.Keyboard,
+    action: ui.android.ReturnKey,
+    docked: bool
+) {
+    f.all.push(Field {
+        name: name.clone()
+        editor: ui.android.Editor {
+            placeholder: placeholder.clone()
+            keyboard
+            action
+            dock_to_ime: docked
+        }
+    })
+}
+
+pub fn Fields.declare<M>(f: Fields, mut v: ui.View<M>, name: str, label: str, style: ui.Style) {
+    if (f.at(name) is .Some(i)) {
+        f.all[i].editor.declare(mut v, name, label, style)
+    }
+}
+
+priv fn srgb_byte(x: f32) -> u32 {
+    let c = std.num.clamp(x, 0.0, 1.0)
+    let s = if (c <= 0.0031308) { c * 12.92 } else { 1.055 * std.f32.pow(c, 1.0 / 2.4) - 0.055 }
+    (s * 255.0 + 0.5).to_u32()
+}
+
+priv fn rgb(c: ui.Color) -> u32 {
+    (srgb_byte(c.r) << 16) | (srgb_byte(c.g) << 8) | srgb_byte(c.b)
+}
+
+pub fn Fields.find(f: Fields, parent: ui.Id, id: ui.Id) -> Option<u64> {
+    for i in 0..f.all.len() {
+        if (parent.child(f.all[i].name) == id) { return .Some(i) }
+    }
+    .None
+}
+
+pub fn Fields.name(f: Fields, i: u64) -> str {
+    f.all[i].name.clone()
+}
+
+pub fn Fields.write(mut f: Fields, name: str, move text: str) {
+    if (f.at(name) is .Some(i)) {
+        let end = text.len()
+        f.all[i].editor.set(move text, end, end)
+    }
+}
+
+pub fn Fields.receive(mut f: Fields, i: u64, id: ui.Id, ev: ui.engine.HostEvent, data: [u8]) -> bool {
+    f.all[i].editor.receive(id, ev, data)
+}
+
+pub fn Fields.budget(f: Fields, i: u64) -> u32 {
+    let e = f.all[i].editor
+    std.num.min<u64>(e.value.len() + e.placeholder.len() + 96, ui.android.MAX_EDITOR_BYTES.to_u64()).to_u32()
+}
+
+pub fn Fields.describe<M>(f: Fields, i: u64, s: ui.android.Surface<M>, id: ui.Id, mut out: [u8]) -> u64 {
+    f.all[i].editor.write(s, id, mut out)
+}
+
+pub fn Fields.dress(mut f: Fields, look: kit.Look) {
+    let font = look.font(.Body)
+    for field in mut f.all {
+        field.editor.size = font.size_pt
+        field.editor.line_height = font.line_height
+        field.editor.height = std.num.max<f32>(48.0, field.editor.line_height + 24.0)
+        field.editor.face = look.body.face
+        field.editor.rgb = rgb(look.ink)
+        field.editor.hint_rgb = rgb(look.soft)
+        field.editor.caret_rgb = .Some(rgb(look.accent))
+    }
+}
+
+/// Active modifier toggle state for the floating keyboard bar.
+@derive(Copy)
+pub struct Mods {
+    pub ctrl: bool = false
+    pub alt: bool = false
+    pub shift: bool = false
+    pub super_key: bool = false
+}
+
+pub fn Mods.to_wire(m: Mods) -> str {
+    let s = ""
+    if (m.ctrl) { if (s.len() > 0) { s.push(",") }; s.push("ctrl") }
+    if (m.alt) { if (s.len() > 0) { s.push(",") }; s.push("alt") }
+    if (m.shift) { if (s.len() > 0) { s.push(",") }; s.push("shift") }
+    if (m.super_key) { if (s.len() > 0) { s.push(",") }; s.push("super") }
+    s
+}
+
+/// Full UI state owned by the Blood render thread.
+pub struct RemoteState {
+    pub look: kit.Look
+    pub conn: remote_proto.ConnStatus = remote_proto.ConnStatus {}
+    pub host: remote_proto.HostState = remote_proto.HostState {}
+    pub clipboard: str = ""
+    pub prefs: remote_proto.PrefsPayload = remote_proto.PrefsPayload {}
+    pub tab: Tab = .Trackpad
+    pub keyboard_open: bool = false
+    pub mods: Mods = Mods {}
+    pub hold: kit.Hold = kit.no_hold()
+    pub fields: Fields = Fields {}
+    pub out: Out = Out {}
+
+    // Display insets & viewport dimensions (dp/pt)
+    pub width: f32 = 0.0
+    pub height: f32 = 0.0
+    pub top: f32 = 0.0
+    pub bottom: f32 = 0.0
+    pub keyboard_h: f32 = 0.0
+
+    // Timing & focus requests
+    pub now_ns: u64 = 0
+    pub want_focus: str = ""
+    pub last_tap_x: f32 = 0.0
+    pub last_tap_y: f32 = 0.0
+
+    // Trackpad gesture state
+    pub pad_active: bool = false
+    pub pad_last_x: f32 = 0.0
+    pub pad_last_y: f32 = 0.0
+    pub pad_down_ns: u64 = 0
+    pub pad_moved: f32 = 0.0
+    pub pad_cursor_x: f32 = 0.5
+    pub pad_cursor_y: f32 = 0.5
+
+    // Theme request waiting for `app.blood` to trigger `kit.Shift`
+    pub pending_theme: Option<kit.Theme> = .None
+}
+
+pub fn RemoteState.new(look: kit.Look) -> RemoteState {
+    let s = RemoteState { look }
+    s.fields.add("type_bar", "Type or swipe to send…", .Message, .Send, true)
+    s.fields.add("pair_url", "https://…opentunnel.xyz", .Text, .Next, false)
+    s.fields.add("pair_code", "Pair code", .Text, .Done, false)
+    s.fields.dress(look)
+    s
+}
+
+pub fn pad_surface_id() -> ui.Id {
+    ui.key("remote").child("trackpad").child("pad_surface")
+}
