@@ -1,0 +1,191 @@
+/// A button that must be held for 800 ms, for sending and approving. Sliding off, or letting go early, takes it back.
+namespace kit
+
+pub const HOLD_MS: i64 = 800
+/// How far a finger may wander, in points, before the hold is dropped.
+pub const SLOP: f32 = 10.0
+/// A screen reader's double tap can't be held, so it is asked for twice within this time.
+priv const AGAIN_NS: u64 = 5000000000
+/// As much of the bar as shows while held: it is full only once the action has fired.
+priv const HELD_MOST: f32 = 0.98
+priv const NOW: ui.motion.Spring = ui.motion.Spring { duration: 0.01, bounce: 0.0 }
+/// Taller than any button: a grid gives its cells no more than their own height, and the button clips the rest.
+priv const DEEP: ui.Sizing = ui.Sizing.Fixed { pt: 1000.0 }
+
+/// The share of the hold that has run, from where a flat spring as long as the hold has got to.
+priv fn held_share(at: f32) -> f32 {
+    let lo: f32 = 0.0
+    let hi: f32 = 1.0
+    for _ in 0..16u64 {
+        let mid = (lo + hi) * 0.5
+        let x = ui.motion.TAU * mid
+        if 1.0 - (1.0 + x) * std.f32.exp(0.0 - x) < at { lo = mid } else { hi = mid }
+    }
+    lo
+}
+
+/// What the finger did. Pass each one to `Hold.on`.
+@derive(Eq, Show, Copy)
+pub enum HoldStep { Down { id: ui.Id, item: u64 }, Drop, Due { turn: u32 }, Tap { id: ui.Id, item: u64 } }
+
+/// Which button is being held. One is enough for a screen.
+@derive(Copy)
+pub struct Hold {
+    pub id: ui.Id = ui.NO_KEY
+    /// What the button acts on, as the screen numbered it.
+    pub item: u64 = 0
+    /// Counts holds, so the timer of a dropped one does nothing.
+    priv turn: u32 = 0
+    /// Which of a button's two clocks times this hold: each new one takes the other, which stands at zero.
+    priv lane: u8 = 0
+    /// The button whose hold has just gone through.
+    priv fired: ui.Id = ui.NO_KEY
+    priv asked: ui.Id = ui.NO_KEY
+    priv asked_ns: u64 = 0
+}
+
+/// Nothing held: how a screen's state starts.
+pub fn no_hold() -> Hold { Hold {} }
+
+/// Takes a step in the screen's `on`. Gives the item once, at the moment the action should
+/// happen. `shown` says whether that item's button is still on screen and still waiting: a button that goes away while
+/// held sends no `Drop`, so this is what stops it from acting.
+pub fn Hold.on<Msg>(mut h: Hold, step: HoldStep, now_ns: u64, mut cmds: ui.Cmds<Msg>, shown: |u64| -> bool, send: |HoldStep| -> Msg from {}) -> Option<u64> {
+    match step {
+        .Down { id, item } => {
+            h.id = id
+            h.item = item
+            h.turn = h.turn.wrapping_add(1u32)
+            h.lane = 1u8 - h.lane
+            h.fired = ui.NO_KEY
+            h.asked = ui.NO_KEY
+            cmds.after(std.time.millis(HOLD_MS), send(.Due { turn: h.turn }))
+            .None
+        }
+        .Drop => {
+            h.id = ui.NO_KEY
+            h.turn = h.turn.wrapping_add(1u32)
+            .None
+        }
+        .Due { turn } => {
+            if turn != h.turn || h.id.is_none() { return .None }
+            let id = h.id
+            h.id = ui.NO_KEY
+            if !shown(h.item) { return .None }
+            h.fired = id
+            .Some(h.item)
+        }
+        .Tap { id, item } => {
+            h.id = ui.NO_KEY
+            h.fired = ui.NO_KEY
+            h.turn = h.turn.wrapping_add(1u32)
+            if h.asked == id && h.item == item && now_ns.saturating_sub(h.asked_ns) < AGAIN_NS {
+                h.asked = ui.NO_KEY
+                return if shown(item) { .Some(item) } else { .None }
+            }
+            h.asked = id
+            h.item = item
+            h.asked_ns = now_ns
+            .None
+        }
+    }
+}
+
+/// The characters in `word`: each takes the font's spacing.
+priv fn letters(word: str) -> f32 {
+    let n: f32 = 0.0
+    let bytes = std.bytes.of_str(word).view_of()
+    for i in 0..bytes.len() { if (bytes[i] & 192u8) != 128u8 { n += 1.0 } }
+    n
+}
+
+/// How tall a hold button `w` wide stands with `label`: more than one line when its words wrap.
+pub fn hold_height<Msg>(mut v: ui.View<Msg>, look: Look, label: str, w: f32) -> f32 {
+    let font = ui.Font { face: look.title.face, ..look.font(.Body, .Center) }
+    let room = std.num.max<f32>(w - 20.0, 1.0)
+    let space = v.measure_text("n n", font) - v.measure_text("nn", font) + font.letter_spacing
+    // Word by word, as they wrap: one that doesn't fit starts a line, and one wider than a line is broken.
+    let lines: f32 = 1.0
+    let used: f32 = 0.0
+    for word in label.split(" ") {
+        let wide = v.measure_text(word, font) + font.letter_spacing * letters(word)
+        if used > 0.0 {
+            if used + space + wide <= room {
+                used += space + wide
+                continue
+            }
+            lines += 1.0
+        }
+        let more = std.num.max<f32>(std.f32.ceil(wide / room) - 1.0, 0.0)
+        lines += more
+        used = wide - more * room
+    }
+    std.num.max<f32>(control_h(look, .Body), lines * look.pt(look.body.size) * look.body.line + 20.0)
+}
+
+/// `label` says what holding does, such as "Hold to send". `item` numbers what it acts on, so a
+/// hold never passes to the next item; two buttons on one screen need different numbers. Give `hold` from the screen's state and send every step back to `Hold.on`.
+/// A `quiet` one is drawn in the page's ink, for taking something away. `said` is its screen reader name when that says
+/// more than `label`.
+pub fn hold_button<Msg>(mut v: ui.View<Msg>, look: Look, key: str, label: str, item: u64, hold: Hold, send: |HoldStep| -> Msg from {}, quiet: bool = false, said: str = "") {
+    let id = hit_id(v, key)
+    // A finger on this button lets go of whatever it was holding, even if the item under it has changed since.
+    let down = hold.id == id
+    let on = down && hold.item == item
+    let h = control_h(look, .Body)
+    let tint = if quiet { look.ink } else { look.accent }
+    let clip = v.style(ui.Style {
+        radius: look.corner_control
+        clip_children: true
+        // A quiet one has no ground of its own, so that it stands lighter than the buttons beside it.
+        bg: .Some(tint.with_alpha(if quiet { 0.0 } else { 0.03 }))
+        border_w: if quiet { 1.0 } else { 1.5 }
+        border: .Some(if quiet { tint.with_alpha(0.3) } else { tint })
+    })
+    v.stack(key, ui.Box { h: .Hug, min_h: h, style: clip }) { mut v =>
+        // Fills evenly as the time runs, is full when the action fires, and empties fast from wherever it got to.
+        // "Remove animations" still shows it: it is how long to hold.
+        let fired = hold.fired == id && hold.item == item
+        let pref = v.springs.pref
+        if on || fired { v.springs.pref = .Full }
+        let ran: f32 = 0.0
+        for lane in 0..2u8 {
+            let live = on && hold.lane == lane
+            let run = if live { ui.motion.Spring { duration: 0.8, bounce: 0.0 } } else { NOW }
+            let at = v.spring(if lane == 0u8 { "clock" } else { "clock2" }, if live { 1.0 } else { 0.0 }, ui.motion.Token { enter: run, exit: NOW })
+            if live { ran = std.num.min<f32>(held_share(at), HELD_MOST) }
+        }
+        let fall = if on { NOW } else { ui.motion.Spring { duration: 0.22, bounce: 0.0 } }
+        let fell = ui.clamp01(v.spring("full", ran, ui.motion.Token { enter: NOW, exit: fall }))
+        // Starts from full on the first draw after the action.
+        let gone = v.spring("gone", if fired { 1.0 } else { 0.0 }, ui.motion.Token { enter: ui.motion.Spring { duration: 0.22, bounce: 0.0 }, exit: NOW })
+        v.springs.pref = pref
+        let full = if on { ran } else if fired { std.num.max<f32>(fell, ui.clamp01(1.0 - gone)) } else { fell }
+        // A quiet one draws no fill at rest: an empty share of the grid still painted the whole button.
+        if !quiet || full > 0.001 {
+            v.grid("fill", ui.Box { w: .Fill, h: .Fixed { pt: h } }, [.Fr { n: full }, .Fixed { pt: 2.0 }, .Fr { n: 1.0 - full }]) { mut v =>
+                v.decorative()
+                let bar = v.style(ui.Style { bg: .Some(tint.with_alpha(if quiet { 0.09 } else { 0.11 })) })
+                v.rect("done", ui.Box { w: .Fill, h: DEEP, style: bar })
+                let front = v.style(ui.Style { bg: .Some(tint.with_alpha(ui.clamp01(full * 12.0) * if quiet { 0.4 } else { 1.0 })) })
+                v.rect("front", ui.Box { w: .Fill, h: DEEP, style: front })
+                v.spacer("left", .Fill, DEEP)
+            }
+        }
+        press_target(mut v, look, if said == "" { label.clone() } else { said.clone() }, 0.0, look.corner_control, send(.Tap { id, item }))
+        v.on_drag() { ev =>
+            match ev.kind {
+                .Start => .Some(send(.Down { id, item }))
+                .Move => if down && ev.dx * ev.dx + ev.dy * ev.dy > SLOP * SLOP { .Some(send(.Drop)) } else { .None }
+                .End | .Cancel => if down { .Some(send(.Drop)) } else { .None }
+            }
+        }
+        if hold.asked == id && hold.item == item { v.describe(0u8, "Tap twice again to confirm") }
+        v.row("middle", ui.Box { w: .Fill, h: .Hug, min_h: h, align: .Center, pad: ui.Insets.all(10.0) }) { mut v =>
+            let words = ui.Style { color: .Some(look.ink), font: ui.Font { face: look.title.face, ..look.font(.Body, .Center) } }
+            v.text_box("label", label, .Fill, .Hug, v.style(words))
+            v.decorative()
+        }
+        v.decorative()
+    }
+}

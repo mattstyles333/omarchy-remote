@@ -1,0 +1,266 @@
+/// The three themes as numbers. This file holds the only test of which theme is on: a part reads the numbers and never
+/// asks, so any two looks can be mixed and the whole interface moves between them.
+namespace kit
+
+@derive(Eq, Show, Copy)
+pub enum Theme { Signal, Land, Glass }
+
+/// What a piece of text is for.
+@derive(Eq, Show, Copy)
+pub enum Role { Display, Title, Body, Meta, Number }
+
+/// What a colour means, the same in every theme: `Accent` asks for you, `Live` is working, `Fail` has failed.
+@derive(Eq, Show, Copy)
+pub enum Tone { Ink, Soft, Accent, Live, Fail }
+
+/// One type role: its face, size in sp, line height as a multiple of the size and tracking in ems.
+@derive(Eq, Copy)
+pub struct Type { face: u8, size: f32, line: f32, tracking: f32 }
+
+/// Everything a part needs to draw itself, and nothing that says which theme it came from.
+@derive(Copy)
+pub struct Look {
+    // Colours. `panel` and `edge` are laid over the scene, so their alpha counts.
+    ground: ui.Color
+    ink: ui.Color
+    soft: ui.Color
+    accent: ui.Color
+    live: ui.Color
+    fail: ui.Color
+    panel: ui.Color
+    edge: ui.Color
+    // Shape and space, in points.
+    corner_panel: f32
+    corner_control: f32
+    gap: f32
+    page_pad: f32
+    // Type.
+    display: Type
+    title: Type
+    body: Type
+    meta: Type
+    number: Type
+    // Motion.
+    press: ui.motion.Token
+    r#move: ui.motion.Token
+    sheet: ui.motion.Token
+    enter: ui.motion.Token
+    exit: ui.motion.Token
+    /// Between one arrival and the next.
+    stagger_ms: f32
+    // Character: how the material behaves, as amounts a part multiplies by.
+    /// Width of the hairline round panels and controls. 0.34 is one pixel on the phone.
+    edge_w: f32
+    /// How bright the light along a panel's top edge is.
+    edge_top: f32
+    /// How far a panel's own shade spreads past its corners.
+    mist: f32
+    /// Strength of the ink laid over the panel for quiet controls.
+    wash: f32
+    /// How much a divider is points of light, and how much a thin line. Neither leaves only space.
+    dots: f32
+    rule: f32
+    /// 1 marks the chosen tab with a line under it, 0 with a filled shape.
+    underline: f32
+    /// How much smaller a held part gets.
+    press_scale: f32
+    /// How much a held part's edge takes the ink.
+    press_edge: f32
+    /// How bright the light is that runs along a held part's edge.
+    sweep: f32
+    /// How much smaller other controls get while one is held.
+    give: f32
+    /// How far below its place an arrival starts, in points.
+    rise: f32
+    /// How much smaller an arrival starts.
+    grow: f32
+    /// 1 orders arrivals outwards from `origin`, 0 from the top.
+    from_touch: f32
+    /// Text opacity. It dips for a moment in the middle of a theme change, where the faces swap.
+    words: f32 = 1.0
+    // This frame. The screen sets these on the look it was given.
+    /// The control under the finger: `window.pressed()`.
+    held: ui.Id = ui.NO_KEY
+    /// The row nearest the last touch, counted as `enter` counts them.
+    origin: f32 = 0.0
+    /// "Remove animations" is on.
+    calm: bool = false
+    /// Android's text size curve: dp for each whole sp, 0 to 100. Zeros leave sizes alone. Set it with `text_sizes`.
+    curve: [f32; 101] = [0.0; 101]
+}
+
+/// The look of `theme` at `hour`, 0 to 24. Land takes its colours from the hour, Glass its accent.
+@budget(max_heap_allocs: 0)
+pub fn Look.of(theme: Theme, hour: f32) -> Look {
+    match theme {
+        .Signal => signal()
+        .Land => land(day_hour(hour))
+        .Glass => glass(day_hour(hour))
+    }
+}
+
+/// Takes Android's text size curve, as `EV_TEXT_SCALE` brings it. Anything else leaves sizes as they are.
+@budget(max_heap_allocs: 0)
+pub fn Look.text_sizes(mut l: Look, curve: [u8]) {
+    if curve.len() != 404u64 { return }
+    for i in 0u64..101u64 { l.curve[i] = std.f32.from_bits(std.bytes.load_u32_le(curve, i * 4u64)) }
+}
+
+/// `sp` in points at the owner's text size.
+@budget(max_heap_allocs: 0)
+pub fn Look.pt(l: Look, sp: f32) -> f32 {
+    if !std.f32.is_finite(sp) || sp <= 0.0 || !(l.curve[100] > 0.0) { return sp }
+    if sp >= 100.0 { return sp * l.curve[100] / 100.0 }
+    let whole = sp.to_u64()
+    lerp(l.curve[whole], l.curve[whole + 1u64], sp - whole.to_f32())
+}
+
+@budget(max_heap_allocs: 0)
+pub fn Look.type_of(l: Look, role: Role) -> Type {
+    match role {
+        .Display => l.display
+        .Title => l.title
+        .Body => l.body
+        .Meta => l.meta
+        .Number => l.number
+    }
+}
+
+/// The font for `role` at the owner's text size. Clocks and counts get equal-width digits, so they don't jump.
+@budget(max_heap_allocs: 0)
+pub fn Look.font(l: Look, role: Role, align: ui.TextAlign = .Left) -> ui.Font {
+    let t = l.type_of(role)
+    // A clock is large already, and would leave the screen at twice its size.
+    let size = if role is .Display { std.num.min<f32>(l.pt(t.size), t.size * 1.1) } else { l.pt(t.size) }
+    ui.Font {
+        line_height: size * t.line
+        letter_spacing: size * t.tracking
+        tabular_digits: role is .Display | .Number
+        ..ui.Font.aligned(size, t.face, align)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn Look.colour(l: Look, tone: Tone) -> ui.Color {
+    match tone {
+        .Ink => l.ink
+        .Soft => l.soft
+        .Accent => l.accent
+        .Live => l.live
+        .Fail => l.fail
+    }
+}
+
+@budget(max_heap_allocs: 0)
+fn lerp(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+@budget(max_heap_allocs: 0)
+priv fn day_hour(hour: f32) -> f32 {
+    if !std.f32.is_finite(hour) { return 12.0 }
+    let h = hour % 24.0
+    if h < 0.0 { h + 24.0 } else { h }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn rgb(hex: u32, a: f32 = 1.0) -> ui.Color { ui.Color.from_rgb(hex, a) }
+
+@budget(max_heap_allocs: 0)
+priv fn token(enter_s: f32, enter_bounce: f32, exit_s: f32, exit_bounce: f32) -> ui.motion.Token {
+    ui.motion.Token {
+        enter: ui.motion.Spring { duration: enter_s, bounce: enter_bounce }
+        exit: ui.motion.Spring { duration: exit_s, bounce: exit_bounce }
+    }
+}
+
+/// An instrument in the dark: hairlines, points and fixed-width type. It moves at once, exactly, and stops.
+@budget(max_heap_allocs: 0)
+priv fn signal() -> Look {
+    Look {
+        ground: rgb(0x050607), ink: rgb(0xF3EADC), soft: rgb(0xB9B0A3)
+        accent: rgb(0xFF8A3D), live: rgb(0x5EDB8A), fail: rgb(0xFF8484)
+        panel: rgb(0x0A0C0E, 0.96), edge: rgb(0xF3EADC, 0.24)
+        corner_panel: 6.0, corner_control: 6.0, gap: 12.0, page_pad: 20.0
+        display: Type { face: SIGNAL_LIGHT, size: 72.0, line: 1.0, tracking: -0.05 }
+        title: Type { face: SIGNAL_STRONG, size: 21.0, line: 1.25, tracking: -0.01 }
+        body: Type { face: SIGNAL_PLAIN, size: 15.0, line: 1.4, tracking: -0.01 }
+        meta: Type { face: SIGNAL_PLAIN, size: 12.5, line: 1.35, tracking: 0.0 }
+        number: Type { face: SIGNAL_PLAIN, size: 15.0, line: 1.3, tracking: 0.0 }
+        press: token(0.09, 0.0, 0.16, 0.0), r#move: token(0.22, 0.0, 0.18, 0.0), sheet: token(0.28, 0.0, 0.24, 0.0)
+        enter: token(0.20, 0.0, 0.16, 0.0), exit: token(0.14, 0.0, 0.12, 0.0), stagger_ms: 22.0
+        edge_w: 0.34, edge_top: 0.0, mist: 0.0, wash: 0.0, dots: 1.0, rule: 0.0, underline: 1.0
+        press_scale: 0.0, press_edge: 1.0, sweep: 0.0, give: 0.0, rise: 0.0, grow: 0.0, from_touch: 1.0
+    }
+}
+
+/// Mist over a valley: no edges, room instead of lines, light large type. It floats, and takes its time to settle.
+@budget(max_heap_allocs: 0)
+priv fn land(hour: f32) -> Look {
+    let (ground, panel, accent) = land_colours(hour)
+    Look {
+        ground, ink: rgb(0xFFFFFF), soft: rgb(0xD9DFE4), accent, live: rgb(0x9BEFAD), fail: rgb(0xFFC2BA)
+        panel, edge: rgb(0xFFFFFF, 0.0)
+        corner_panel: 28.0, corner_control: 24.0, gap: 18.0, page_pad: 24.0
+        display: Type { face: LAND_LIGHT, size: 100.0, line: 1.0, tracking: -0.025 }
+        title: Type { face: LAND_STRONG, size: 25.0, line: 1.25, tracking: 0.0 }
+        body: Type { face: LAND_PLAIN, size: 17.5, line: 1.35, tracking: 0.0 }
+        meta: Type { face: LAND_PLAIN, size: 14.5, line: 1.35, tracking: 0.005 }
+        number: Type { face: LAND_PLAIN, size: 17.5, line: 1.25, tracking: 0.0 }
+        press: token(0.30, 0.0, 0.65, 0.0), r#move: token(0.55, 0.0, 0.45, 0.0), sheet: token(0.55, 0.0, 0.45, 0.0)
+        enter: token(0.80, 0.0, 0.50, 0.0), exit: token(0.40, 0.0, 0.35, 0.0), stagger_ms: 70.0
+        edge_w: 0.0, edge_top: 0.0, mist: 44.0, wash: 0.055, dots: 0.0, rule: 0.0, underline: 0.0
+        press_scale: 0.025, press_edge: 0.0, sweep: 0.0, give: 0.0, rise: 22.0, grow: 0.0, from_touch: 0.0
+    }
+}
+
+/// A clear pane at night: light catches its top edge and runs along it. It has weight, and a little spring.
+@budget(max_heap_allocs: 0)
+priv fn glass(hour: f32) -> Look {
+    Look {
+        ground: rgb(0x07080C), ink: rgb(0xFFFFFF), soft: rgb(0xD3D8E4), accent: glass_accent(hour)
+        live: rgb(0x7DF0A2), fail: rgb(0xFFAEB7)
+        panel: rgb(0x0C0E16, 0.93), edge: rgb(0xFFFFFF, 0.08)
+        corner_panel: 22.0, corner_control: 18.0, gap: 14.0, page_pad: 20.0
+        display: Type { face: GLASS_PLAIN, size: 84.0, line: 1.0, tracking: -0.03 }
+        title: Type { face: GLASS_MEDIUM, size: 23.0, line: 1.3, tracking: -0.005 }
+        body: Type { face: GLASS_PLAIN, size: 16.5, line: 1.35, tracking: 0.005 }
+        meta: Type { face: GLASS_PLAIN, size: 13.5, line: 1.35, tracking: 0.01 }
+        number: Type { face: GLASS_MEDIUM, size: 16.5, line: 1.3, tracking: 0.0 }
+        press: token(0.18, 0.0, 0.45, 0.34), r#move: token(0.38, 0.20, 0.30, 0.10), sheet: token(0.42, 0.14, 0.34, 0.0)
+        enter: token(0.46, 0.24, 0.30, 0.0), exit: token(0.24, 0.0, 0.20, 0.0), stagger_ms: 38.0
+        edge_w: 1.0, edge_top: 1.0, mist: 14.0, wash: 0.030, dots: 0.0, rule: 1.0, underline: 0.0
+        press_scale: 0.045, press_edge: 0.35, sweep: 1.0, give: 0.012, rise: 8.0, grow: 0.06, from_touch: 0.0
+    }
+}
+
+/// Ground, mist and accent through the day. The mist is dark and dense enough for small text to be read with the sun
+/// itself behind it.
+@budget(max_heap_allocs: 0)
+priv fn land_colours(hour: f32) -> (ui.Color, ui.Color, ui.Color) {
+    let night = (rgb(0x0A1220), rgb(0x0C1420, 0.92), rgb(0xFFD27A))
+    let dawn = (rgb(0x2A2C40), rgb(0x1F1B30, 0.93), rgb(0xFFCE80))
+    let noon = (rgb(0x24404F), rgb(0x08213A, 0.93), rgb(0xFFD166))
+    let dusk = (rgb(0x262A3A), rgb(0x261928, 0.93), rgb(0xFFCB78))
+    if hour < 4.5 { night }
+    else if hour < 6.5 { blend(night, dawn, (hour - 4.5) / 2.0) }
+    else if hour < 9.5 { blend(dawn, noon, (hour - 6.5) / 3.0) }
+    else if hour < 15.5 { noon }
+    else if hour < 18.5 { blend(noon, dusk, (hour - 15.5) / 3.0) }
+    else if hour < 21.0 { blend(dusk, night, (hour - 18.5) / 2.5) }
+    else { night }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn blend(a: (ui.Color, ui.Color, ui.Color), b: (ui.Color, ui.Color, ui.Color), t: f32) -> (ui.Color, ui.Color, ui.Color) {
+    (mix_colour(a.0, b.0, t), mix_colour(a.1, b.1, t), mix_colour(a.2, b.2, t))
+}
+
+/// Teal in the morning, sliding through blue to violet by five, and amber from eight at night to five. It switches to and
+/// from amber: a slide would pass through pink, which looks like `fail`, or green, which looks like `live`.
+@budget(max_heap_allocs: 0)
+priv fn glass_accent(hour: f32) -> ui.Color {
+    let amber = rgb(0xFFB454)
+    let teal = rgb(0x45D9EA)
+    let violet = rgb(0xCDB9FF)
+    if hour < 5.0 || hour >= 20.0 { amber }
+    else { mix_colour(teal, violet, ui.clamp01((hour - 9.0) / 8.0)) }
+}
