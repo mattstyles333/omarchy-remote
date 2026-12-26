@@ -614,7 +614,11 @@ priv fn advance_ws_read(
                     queue_ws_bytes(mut conn, encode_ws_pong(frame.payload.view_of()))
                 } else if frame.opcode == WS_OP_TEXT {
                     let txt = std.text.from_utf8_slice(frame.payload.view_of()) catch {
-                        std.Malformed { .. } => "",
+                        std.Malformed { .. } => {
+                            queue_ws_bytes(mut conn, encode_ws_close())
+                            let _ = flush_tx(mut conn)
+                            return (false, mutated)
+                        },
                     }
                     if !txt.is_empty() {
                         let cmd = std.json.decode<remote_proto.RemoteCommand>(txt) catch {
@@ -701,7 +705,11 @@ pub fn Server.poll_once(
                     if find_header_end(conn.rx.view_of()) is .Some(end_idx) {
                         conn.header_end = .Some(end_idx)
                         let htxt = std.text.from_utf8_slice(conn.rx.view_of()[0..(end_idx - 4)]) catch {
-                            std.Malformed { .. } => "",
+                            std.Malformed { .. } => {
+                                begin_json(mut conn, "400 Bad Request", "{\"error\":\"invalid_utf8\"}")
+                                alive = flush_tx(mut conn)
+                                break
+                            },
                         }
                         let (_m, _t, _h, clen) = parse_http_headers(htxt)
                         conn.content_len = clen
@@ -710,10 +718,18 @@ pub fn Server.poll_once(
                 if conn.header_end is .Some(end_idx) {
                     if conn.rx.len() >= end_idx + conn.content_len {
                         let htxt = std.text.from_utf8_slice(conn.rx.view_of()[0..(end_idx - 4)]) catch {
-                            std.Malformed { .. } => "",
+                            std.Malformed { .. } => {
+                                begin_json(mut conn, "400 Bad Request", "{\"error\":\"invalid_utf8\"}")
+                                alive = flush_tx(mut conn)
+                                break
+                            },
                         }
                         let body = std.text.from_utf8_slice(conn.rx.view_of()[end_idx..(end_idx + conn.content_len)]) catch {
-                            std.Malformed { .. } => "",
+                            std.Malformed { .. } => {
+                                begin_json(mut conn, "400 Bad Request", "{\"error\":\"invalid_utf8\"}")
+                                alive = flush_tx(mut conn)
+                                break
+                            },
                         }
                         let (method, target, headers, _clen) = parse_http_headers(htxt)
                         let m = handle_public_request(mut conn, method, target, headers, body, mut auth, mut ctrl, tunnel)
@@ -770,7 +786,11 @@ pub fn Server.poll_once(
                     if find_header_end(conn.rx.view_of()) is .Some(end_idx) {
                         conn.header_end = .Some(end_idx)
                         let htxt = std.text.from_utf8_slice(conn.rx.view_of()[0..(end_idx - 4)]) catch {
-                            std.Malformed { .. } => "",
+                            std.Malformed { .. } => {
+                                begin_json(mut conn, "400 Bad Request", "{\"error\":\"invalid_utf8\"}")
+                                alive = flush_tx(mut conn)
+                                break
+                            },
                         }
                         let (_m, _t, _h, clen) = parse_http_headers(htxt)
                         conn.content_len = clen
@@ -779,10 +799,18 @@ pub fn Server.poll_once(
                 if conn.header_end is .Some(end_idx) {
                     if conn.rx.len() >= end_idx + conn.content_len {
                         let htxt = std.text.from_utf8_slice(conn.rx.view_of()[0..(end_idx - 4)]) catch {
-                            std.Malformed { .. } => "",
+                            std.Malformed { .. } => {
+                                begin_json(mut conn, "400 Bad Request", "{\"error\":\"invalid_utf8\"}")
+                                alive = flush_tx(mut conn)
+                                break
+                            },
                         }
                         let body = std.text.from_utf8_slice(conn.rx.view_of()[end_idx..(end_idx + conn.content_len)]) catch {
-                            std.Malformed { .. } => "",
+                            std.Malformed { .. } => {
+                                begin_json(mut conn, "400 Bad Request", "{\"error\":\"invalid_utf8\"}")
+                                alive = flush_tx(mut conn)
+                                break
+                            },
                         }
                         let (method, target, headers, _clen) = parse_http_headers(htxt)
                         handle_admin_request(mut conn, method, target, headers, body, s.pub_port, mut auth, ctrl, mut tunnel, mut s.pub_conns)

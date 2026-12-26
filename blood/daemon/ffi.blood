@@ -61,7 +61,7 @@ pub fn c_run_cmd(cmd: str, max_out: u64) -> (i32, str) needs { OrC } {
             end += 1
         }
         let s = std.text.from_utf8_slice(buf.view_of()[0..end]) catch {
-            std.Malformed { .. } => "",
+            std.Malformed { .. } => { return (-1, "") },
         }
         (rc, s)
     }

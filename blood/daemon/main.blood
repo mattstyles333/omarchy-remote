@@ -14,8 +14,8 @@ priv fn load_config() -> DaemonConfig needs { std.sys.Env, std.sys.Fs } {
         return DaemonConfig {}
     }
     let raw = std.sys.Fs.read_text(path) catch {
-        std.sys.IoError { .. } => "",
-        std.Malformed { .. } => "",
+        std.sys.IoError { .. } => { return DaemonConfig {} },
+        std.Malformed { .. } => { return DaemonConfig {} },
     }
     if raw.is_empty() {
         return DaemonConfig {}
@@ -27,9 +27,13 @@ priv fn load_config() -> DaemonConfig needs { std.sys.Env, std.sys.Fs } {
 
 priv fn print_help() needs { std.sys.Stdio } {
     let text = "omarchy-remoted 0.1.0 - Native Blood PC daemon for Omarchy Remote\n\n"
-    std.sys.Stdio.write_out(std.bytes.of_str(text).view_of()) catch { std.sys.IoError { .. } => {} }
+    let _ = std.sys.Stdio.write_out(std.bytes.of_str(text).view_of()) catch {
+        std.sys.IoError { .. } => return,
+    }
     let opts = "Usage: omarchy-remoted [OPTIONS]\n\nOptions:\n  --port N        Public/tunnel HTTP+WS port (default: 17842)\n  --admin-port N  Local admin HTTP port (default: 17843)\n  --no-tunnel     Do not auto-start OpenTunnel route\n  --version       Print version and exit\n  --help          Print this help and exit\n"
-    std.sys.Stdio.write_out(std.bytes.of_str(opts).view_of()) catch { std.sys.IoError { .. } => {} }
+    let _ = std.sys.Stdio.write_out(std.bytes.of_str(opts).view_of()) catch {
+        std.sys.IoError { .. } => return,
+    }
 }
 
 pub fn main() -> u8 {
@@ -49,7 +53,9 @@ pub fn main() -> u8 {
             }
             if a == "--version" || a == "-V" {
                 let v = "omarchy-remoted 0.1.0\n"
-                std.sys.Stdio.write_out(std.bytes.of_str(v).view_of()) catch { std.sys.IoError { .. } => {} }
+                let _ = std.sys.Stdio.write_out(std.bytes.of_str(v).view_of()) catch {
+                    std.sys.IoError { .. } => return 1,
+                }
                 return 0
             }
             if a == "--no-tunnel" {

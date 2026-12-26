@@ -1,5 +1,0 @@
-dev.mattstyles333.omarchyremote
-drawable ic_launcher_foreground
-mipmap ic_launcher
-string app_name
-style Theme_OmarchyRemote

@@ -48,8 +48,15 @@ pub fn config_dir_path() -> str needs { std.sys.Env } {
 
 pub fn AuthState.load() -> AuthState needs { std.sys.Env, std.sys.Fs, OrC } {
     let dir = state_dir_path()
-    std.sys.Fs.make_dir_all(dir) catch {
-        std.sys.IoError { .. } => {},
+    let _ = std.sys.Fs.make_dir_all(dir) catch {
+        std.sys.IoError { .. } => {
+            return AuthState {
+                state_dir: dir
+                control_token: ""
+                devices: []
+                active_pair: .None
+            }
+        },
     }
     let _ = c_chmod(dir, 0o700)
 
@@ -58,23 +65,38 @@ pub fn AuthState.load() -> AuthState needs { std.sys.Env, std.sys.Fs, OrC } {
     if control_token.is_empty() {
         control_token = "0000000000000000000000000000000000000000000000000000000000000000"
     }
+    let tok_written = true
     std.sys.write_text(tok_path, "$control_token\n") catch {
-        std.sys.IoError { .. } => {},
+        std.sys.IoError { .. } => { tok_written = false },
     }
-    let _ = c_chmod(tok_path, 0o600)
+    if tok_written {
+        let _ = c_chmod(tok_path, 0o600)
+    }
 
     let dev_path = "$dir/devices.json"
     let devices: Vec<DeviceRecord> = []
     if (std.sys.Fs.exists(dev_path) catch { std.sys.IoError { .. } => false }) {
-        let raw = std.sys.Fs.read_text(dev_path) catch {
-            std.sys.IoError { .. } => "",
-            std.Malformed { .. } => "",
-        }
-        if !raw.is_empty() {
-            let parsed = std.json.decode<DevicesFile>(raw) catch {
-                std.json.Bad { .. } => DevicesFile { devices: [] },
+        let raw_opt: Option<str> = .Some(std.sys.Fs.read_text(dev_path) catch {
+            std.sys.IoError { .. } => { return AuthState {
+                state_dir: dir
+                control_token: control_token
+                devices: devices
+                active_pair: .None
+            } },
+            std.Malformed { .. } => { return AuthState {
+                state_dir: dir
+                control_token: control_token
+                devices: devices
+                active_pair: .None
+            } },
+        })
+        if raw_opt is .Some(raw) {
+            if !raw.is_empty() {
+                let parsed = std.json.decode<DevicesFile>(raw) catch {
+                    std.json.Bad { .. } => DevicesFile { devices: [] },
+                }
+                devices = parsed.devices
             }
-            devices = parsed.devices
         }
     }
 
@@ -90,10 +112,13 @@ pub fn AuthState.save_devices(s: AuthState) needs { std.sys.Fs, OrC } {
     let path = "${s.state_dir}/devices.json"
     let df = DevicesFile { devices: s.devices.clone() }
     let encoded = std.json.encode(df)
+    let wrote = true
     std.sys.write_text(path, encoded) catch {
-        std.sys.IoError { .. } => {},
+        std.sys.IoError { .. } => { wrote = false },
     }
-    let _ = c_chmod(path, 0o600)
+    if wrote {
+        let _ = c_chmod(path, 0o600)
+    }
 }
 
 pub fn AuthState.verify_control(s: AuthState, token: str) -> bool {

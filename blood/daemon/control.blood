@@ -62,21 +62,25 @@ priv fn default_macros() -> Vec<MacroEntry> {
 
 pub fn load_macros() -> Vec<MacroEntry> needs { std.sys.Env, std.sys.Fs } {
     let dir = config_dir_path()
+    let dir_ok = true
     std.sys.Fs.make_dir_all(dir) catch {
-        std.sys.IoError { .. } => {},
+        std.sys.IoError { .. } => { dir_ok = false },
+    }
+    if !dir_ok {
+        return default_macros()
     }
     let path = "$dir/macros.json"
     if !(std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }) {
         let defs = default_macros()
         let encoded = std.json.encode(MacrosFile { macros: defs.clone() })
         std.sys.write_text(path, encoded) catch {
-            std.sys.IoError { .. } => {},
+            std.sys.IoError { .. } => { return defs },
         }
         return defs
     }
     let raw = std.sys.Fs.read_text(path) catch {
-        std.sys.IoError { .. } => "",
-        std.Malformed { .. } => "",
+        std.sys.IoError { .. } => { return default_macros() },
+        std.Malformed { .. } => { return default_macros() },
     }
     if raw.is_empty() {
         return default_macros()
