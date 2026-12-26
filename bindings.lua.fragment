@@ -1,0 +1,1 @@
+o.bind("SUPER + ALT + R", "Remote", "omarchy-shell shell toggle mattstyles333.remote")
