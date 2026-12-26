@@ -22,6 +22,9 @@ Ui.Panel {
   onOpenedChanged: {
     if (opened) {
       svc?.refresh()
+      if (current === "pair" && svc?.running && !svc?.activePair && !svc?.busy) {
+        svc.startPair()
+      }
       panel.loadedContent?.forceActiveFocus()
     }
   }

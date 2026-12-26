@@ -26,7 +26,7 @@ priv fn load_config() -> DaemonConfig needs { std.sys.Env, std.sys.Fs } {
 }
 
 priv fn print_help() needs { std.sys.Stdio } {
-    let text = "omarchy-remoted 0.1.0 - Native Blood PC daemon for Omarchy Remote\n\n"
+    let text = "omarchy-remoted 0.2.1 - Native Blood PC daemon for Omarchy Remote\n\n"
     let _ = std.sys.Stdio.write_out(std.bytes.of_str(text).view_of()) catch {
         std.sys.IoError { .. } => return,
     }
@@ -52,7 +52,7 @@ pub fn main() -> u8 {
                 return 0
             }
             if a == "--version" || a == "-V" {
-                let v = "omarchy-remoted 0.1.0\n"
+                let v = "omarchy-remoted 0.2.1\n"
                 let _ = std.sys.Stdio.write_out(std.bytes.of_str(v).view_of()) catch {
                     std.sys.IoError { .. } => return 1,
                 }

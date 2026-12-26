@@ -46,6 +46,22 @@ pub fn config_dir_path() -> str needs { std.sys.Env } {
     "$h/.config/omarchy-remote"
 }
 
+fn is_valid_hex_64(s: str) -> bool {
+    if s.len() != 64 {
+        return false
+    }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let is_digit = b >= 48 && b <= 57
+        let is_lower = b >= 97 && b <= 102
+        let is_upper = b >= 65 && b <= 70
+        if !is_digit && !is_lower && !is_upper {
+            return false
+        }
+    }
+    true
+}
+
 pub fn AuthState.load() -> AuthState needs { std.sys.Env, std.sys.Fs, OrC } {
     let dir = state_dir_path()
     let _ = std.sys.Fs.make_dir_all(dir) catch {
@@ -61,16 +77,41 @@ pub fn AuthState.load() -> AuthState needs { std.sys.Env, std.sys.Fs, OrC } {
     let _ = c_chmod(dir, 0o700)
 
     let tok_path = "$dir/control.token"
-    let control_token = c_random_hex(32)
-    if control_token.is_empty() {
-        control_token = "0000000000000000000000000000000000000000000000000000000000000000"
+    let control_token = ""
+    let reused = false
+    if (std.sys.Fs.exists(tok_path) catch { std.sys.IoError { .. } => false }) {
+        let existing_ok = true
+        let existing = std.sys.Fs.read_text(tok_path) catch {
+            std.sys.IoError { .. } => {
+                existing_ok = false
+                ""
+            },
+            std.Malformed { .. } => {
+                existing_ok = false
+                ""
+            },
+        }
+        if existing_ok {
+            let trimmed = existing.trim()
+            if is_valid_hex_64(trimmed) {
+                control_token = trimmed
+                reused = true
+                let _ = c_chmod(tok_path, 0o600)
+            }
+        }
     }
-    let tok_written = true
-    std.sys.write_text(tok_path, "$control_token\n") catch {
-        std.sys.IoError { .. } => { tok_written = false },
-    }
-    if tok_written {
-        let _ = c_chmod(tok_path, 0o600)
+    if !reused {
+        control_token = c_random_hex(32)
+        if control_token.is_empty() {
+            control_token = "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+        let tok_written = true
+        std.sys.write_text(tok_path, "$control_token\n") catch {
+            std.sys.IoError { .. } => { tok_written = false },
+        }
+        if tok_written {
+            let _ = c_chmod(tok_path, 0o600)
+        }
     }
 
     let dev_path = "$dir/devices.json"

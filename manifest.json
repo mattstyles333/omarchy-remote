@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "mattstyles333.remote",
   "name": "Remote",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "kinds": ["service", "bar-widget"],
   "entryPoints": {"service": "Service.qml", "barWidget": "BarWidget.qml"},
   "barWidget": {
