@@ -1,0 +1,1570 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<incidents format="6" by="lint 9.5.3" type="incidents">
+
+    <incident
+        id="OldTargetApi"
+        severity="warning"
+        message="Not targeting the latest versions of Android; compatibility modes apply. Consider testing and updating this version. Consult the `android.os.Build.VERSION_CODES` javadoc for details.">
+        <fix-replace
+            description="Update targetSdkVersion to 37"
+            oldString="35"
+            replacement="37"
+            priority="0"/>
+        <location
+            file="${:app*projectDir}/build.gradle.kts"
+            line="73"
+            column="9"
+            startOffset="2136"
+            endLine="73"
+            endColumn="23"
+            endOffset="2150"/>
+    </incident>
+
+    <incident
+        id="WrongConstant"
+        severity="error"
+        message="Must be one of: Surface.FRAME_RATE_COMPATIBILITY_DEFAULT, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE, Surface.FRAME_RATE_COMPATIBILITY_AT_LEAST">
+        <fix-alternatives>
+            <fix-replace
+                description="Change to Surface.FRAME_RATE_COMPATIBILITY_DEFAULT"
+                replacement="android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT"
+                shortenNames="true"
+                priority="0"/>
+            <fix-replace
+                description="Change to Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE"
+                replacement="android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE"
+                shortenNames="true"
+                priority="0"/>
+            <fix-replace
+                description="Change to Surface.FRAME_RATE_COMPATIBILITY_AT_LEAST"
+                replacement="android.view.Surface.FRAME_RATE_COMPATIBILITY_AT_LEAST"
+                shortenNames="true"
+                priority="0"/>
+        </fix-alternatives>
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*0}/org/bloodlang/ui/BloodView.java"
+            line="685"
+            column="33"
+            startOffset="28493"
+            endLine="685"
+            endColumn="46"
+            endOffset="28506"/>
+    </incident>
+
+    <incident
+        id="AndroidGradlePluginVersion"
+        severity="warning"
+        message="A newer version of Gradle than 9.7.1 is available: 9.9.4">
+        <fix-replace
+            description="Update to 9.9.4"
+            oldString="9.7.1"
+            replacement="9.9.4"
+            priority="0"/>
+        <location
+            file="$HOME/code/omarchy-remote/.claude/worktrees/c3-android-shell/android/gradle/wrapper/gradle-wrapper.properties"
+            line="3"
+            column="17"
+            startOffset="81"
+            endLine="3"
+            endColumn="80"
+            endOffset="144"/>
+    </incident>
+
+    <incident
+        id="GradleDependency"
+        severity="warning"
+        message="A newer version of androidx.core:core-ktx than 1.19.0 is available: 1.20.0">
+        <fix-replace
+            description="Change to 1.20.0"
+            family="Update versions"
+            oldString="1.19.0"
+            replacement="1.20.0"
+            priority="0"/>
+        <location
+            file="$HOME/code/omarchy-remote/.claude/worktrees/c3-android-shell/android/gradle/libs.versions.toml"
+            line="4"
+            column="11"
+            startOffset="53"
+            endLine="4"
+            endColumn="19"
+            endOffset="61"/>
+    </incident>
+
+    <incident
+        id="GradleDependency"
+        severity="warning"
+        message="A newer version of androidx.activity:activity-ktx than 1.13.0 is available: 1.13.1">
+        <fix-replace
+            description="Change to 1.13.1"
+            family="Update versions"
+            oldString="1.13.0"
+            replacement="1.13.1"
+            priority="0"/>
+        <location
+            file="$HOME/code/omarchy-remote/.claude/worktrees/c3-android-shell/android/gradle/libs.versions.toml"
+            line="5"
+            column="12"
+            startOffset="73"
+            endLine="5"
+            endColumn="20"
+            endOffset="81"/>
+    </incident>
+
+    <incident
+        id="NewerVersionAvailable"
+        severity="warning"
+        message="A newer version of org.jetbrains.kotlin.plugin.serialization than 2.4.20 is available: 2.5.0">
+        <fix-replace
+            description="Change to 2.5.0"
+            family="Update versions"
+            oldString="2.4.20"
+            replacement="2.5.0"
+            priority="0"/>
+        <location
+            file="$HOME/code/omarchy-remote/.claude/worktrees/c3-android-shell/android/gradle/libs.versions.toml"
+            line="3"
+            column="10"
+            startOffset="34"
+            endLine="3"
+            endColumn="18"
+            endOffset="42"/>
+    </incident>
+
+    <incident
+        id="NewerVersionAvailable"
+        severity="warning"
+        message="A newer version of com.google.zxing:core than 3.5.3 is available: 3.6.0">
+        <fix-replace
+            description="Change to 3.6.0"
+            family="Update versions"
+            oldString="3.5.3"
+            replacement="3.6.0"
+            priority="0"/>
+        <location
+            file="$HOME/code/omarchy-remote/.claude/worktrees/c3-android-shell/android/gradle/libs.versions.toml"
+            line="9"
+            column="9"
+            startOffset="154"
+            endLine="9"
+            endColumn="16"
+            endOffset="161"/>
+    </incident>
+
+    <incident
+        id="DiscouragedApi"
+        severity="warning"
+        message="Fixed screen orientations will be ignored in most cases, starting from Android 16. Android is moving toward a model where apps are expected to adapt to various orientations, display sizes, and aspect ratios.">
+        <show-url
+            description="Show https://developer.android.com/adaptive-apps"
+            url="https://developer.android.com/adaptive-apps"/>
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*manifest*0}"
+            line="23"
+            column="13"
+            startOffset="769"
+            endLine="23"
+            endColumn="49"
+            endOffset="805"/>
+    </incident>
+
+    <incident
+        id="DiscouragedApi"
+        severity="warning"
+        message="Fixed screen orientations will be ignored in most cases, starting from Android 16. Android is moving toward a model where apps are expected to adapt to various orientations, display sizes, and aspect ratios.">
+        <show-url
+            description="Show https://developer.android.com/adaptive-apps"
+            url="https://developer.android.com/adaptive-apps"/>
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*manifest*0}"
+            line="34"
+            column="13"
+            startOffset="1200"
+            endLine="34"
+            endColumn="49"
+            endOffset="1236"/>
+    </incident>
+
+    <incident
+        id="ChromeOsAbiSupport"
+        severity="warning"
+        message="Missing x86_64 ABI support for ChromeOS">
+        <location
+            file="${:app*projectDir}/build.gradle.kts"
+            line="76"
+            column="29"
+            startOffset="2233"
+            endLine="76"
+            endColumn="40"
+            endOffset="2244"/>
+    </incident>
+
+    <incident
+        id="ObsoleteSdkInt"
+        severity="warning"
+        message="Unnecessary; `SDK_INT` is always >= 31">
+        <fix-data conditional="true"/>
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*0}/org/bloodlang/ui/BloodAccessibility.java"
+            line="132"
+            column="17"
+            startOffset="5216"
+            endLine="132"
+            endColumn="44"
+            endOffset="5243"/>
+    </incident>
+
+    <incident
+        id="ObsoleteSdkInt"
+        severity="warning"
+        message="Unnecessary; `SDK_INT` is always >= 31">
+        <fix-data conditional="true"/>
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*0}/org/bloodlang/ui/BloodAccessibility.java"
+            line="190"
+            column="20"
+            startOffset="7993"
+            endLine="190"
+            endColumn="47"
+            endOffset="8020"/>
+    </incident>
+
+    <incident
+        id="ObsoleteSdkInt"
+        severity="warning"
+        message="Unnecessary; `SDK_INT` is always >= 31">
+        <fix-data conditional="true"/>
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*0}/org/bloodlang/ui/BloodAccessibility.java"
+            line="239"
+            column="72"
+            startOffset="10145"
+            endLine="239"
+            endColumn="99"
+            endOffset="10172"/>
+    </incident>
+
+    <incident
+        id="ObsoleteSdkInt"
+        severity="warning"
+        message="Unnecessary; `SDK_INT` is always >= 31">
+        <fix-data conditional="true"/>
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*0}/org/bloodlang/ui/BloodEditor.java"
+            line="312"
+            column="40"
+            startOffset="12932"
+            endLine="312"
+            endColumn="67"
+            endOffset="12959"/>
+    </incident>
+
+    <incident
+        id="ObsoleteSdkInt"
+        severity="warning"
+        message="Unnecessary; `SDK_INT` is always >= 31">
+        <fix-data conditional="true"/>
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*0}/org/bloodlang/ui/BloodView.java"
+            line="121"
+            column="13"
+            startOffset="5434"
+            endLine="121"
+            endColumn="40"
+            endOffset="5461"/>
+    </incident>
+
+    <incident
+        id="ObsoleteSdkInt"
+        severity="warning"
+        message="Unnecessary; `SDK_INT` is never &lt; 31">
+        <fix-data conditional="false"/>
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*0}/org/bloodlang/ui/BloodView.java"
+            line="355"
+            column="13"
+            startOffset="14384"
+            endLine="355"
+            endColumn="39"
+            endOffset="14410"/>
+    </incident>
+
+    <incident
+        id="ObsoleteSdkInt"
+        severity="warning"
+        message="Unnecessary; `SDK_INT` is always >= 31">
+        <fix-data conditional="true"/>
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*0}/org/bloodlang/ui/BloodView.java"
+            line="398"
+            column="13"
+            startOffset="16274"
+            endLine="398"
+            endColumn="40"
+            endOffset="16301"/>
+    </incident>
+
+    <incident
+        id="ObsoleteSdkInt"
+        severity="warning"
+        message="Unnecessary; `SDK_INT` is never &lt; 31">
+        <fix-data conditional="false"/>
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*0}/org/bloodlang/ui/BloodView.java"
+            line="654"
+            column="53"
+            startOffset="27145"
+            endLine="654"
+            endColumn="79"
+            endOffset="27171"/>
+    </incident>
+
+    <incident
+        id="ObsoleteSdkInt"
+        severity="warning"
+        message="Unnecessary; `SDK_INT` is never &lt; 31">
+        <fix-data conditional="false"/>
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*0}/org/bloodlang/ui/BloodView.java"
+            line="681"
+            column="13"
+            startOffset="28102"
+            endLine="681"
+            endColumn="39"
+            endOffset="28128"/>
+    </incident>
+
+    <incident
+        id="ObsoleteSdkInt"
+        severity="warning"
+        message="This folder configuration (`v26`) is unnecessary; `minSdkVersion` is 31. Merge all the resources in this folder into `mipmap-anydpi`.">
+        <fix-data file="${:app*debug*MAIN*sourceProvider*0*resDir*0}/mipmap-anydpi-v26" folderName="mipmap-anydpi" requiresApi="31"/>
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*resDir*0}/mipmap-anydpi-v26"/>
+    </incident>
+
+    <incident
+        id="MonochromeLauncherIcon"
+        severity="warning"
+        message="The application adaptive icon is missing a monochrome tag">
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*resDir*0}/mipmap-anydpi-v26/ic_launcher.xml"
+            line="2"
+            column="1"
+            startOffset="39"
+            endLine="5"
+            endColumn="17"
+            endOffset="260"/>
+    </incident>
+
+    <incident
+        id="ViewConstructor"
+        severity="warning"
+        message="Custom view `BloodEditor` is missing constructor used by tools: `(Context)` or `(Context,AttributeSet)` or `(Context,AttributeSet,int)`">
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*0}/org/bloodlang/ui/BloodEditor.java"
+            line="36"
+            column="13"
+            startOffset="1164"
+            endLine="36"
+            endColumn="24"
+            endOffset="1175"/>
+    </incident>
+
+    <incident
+        id="UseKtx"
+        severity="warning"
+        message="Use the KTX extension function `String.toColorInt` instead?">
+        <fix-replace
+            description="Replace with the toColorInt extension function"
+            family="Replace with the toColorInt extension function"
+            robot="true"
+            independent="true"
+            oldString="Color.parseColor(&quot;#F0F2F7&quot;)"
+            replacement="&quot;#F0F2F7&quot;.toColorInt()"
+            reformat="value"
+            imports="androidx.core.graphics.toColorInt"
+            priority="0">
+            <range
+                file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/MainActivity.kt"
+                startOffset="2860"
+                endOffset="2887"/>
+        </fix-replace>
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/MainActivity.kt"
+            line="83"
+            column="34"
+            startOffset="2860"
+            endLine="83"
+            endColumn="61"
+            endOffset="2887"/>
+    </incident>
+
+    <incident
+        id="UseKtx"
+        severity="warning"
+        message="Use the KTX extension function `String.toColorInt` instead?">
+        <fix-replace
+            description="Replace with the toColorInt extension function"
+            family="Replace with the toColorInt extension function"
+            robot="true"
+            independent="true"
+            oldString="Color.parseColor(&quot;#0A0A0D&quot;)"
+            replacement="&quot;#0A0A0D&quot;.toColorInt()"
+            reformat="value"
+            imports="androidx.core.graphics.toColorInt"
+            priority="0">
+            <range
+                file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/MainActivity.kt"
+                startOffset="2928"
+                endOffset="2955"/>
+        </fix-replace>
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/MainActivity.kt"
+            line="84"
+            column="40"
+            startOffset="2928"
+            endLine="84"
+            endColumn="67"
+            endOffset="2955"/>
+    </incident>
+
+    <incident
+        id="UseKtx"
+        severity="warning"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?">
+        <fix-composite
+            description="Replace with the edit extension function"
+            family="Replace with the edit extension function"
+            robot="true"
+            independent="true">
+            <fix-replace
+                description="Replace with edit"
+                robot="true"
+                independent="true"
+                oldString="edit("
+                replacement="edit"
+                reformat="value"
+                imports="androidx.core.content.edit"
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="448"
+                    endOffset="453"/>
+            </fix-replace>
+            <fix-replace
+                description="Replace with  {"
+                robot="true"
+                independent="true"
+                oldString=")"
+                replacement=" {"
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="453"
+                    endOffset="454"/>
+            </fix-replace>
+            <fix-replace
+                description="Delete &quot;.&quot;"
+                robot="true"
+                independent="true"
+                oldString="."
+                replacement=""
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="454"
+                    endOffset="455"/>
+            </fix-replace>
+            <fix-replace
+                description="Replace with }"
+                robot="true"
+                independent="true"
+                oldString=".apply()"
+                replacement="}"
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="500"
+                    endOffset="508"/>
+            </fix-replace>
+        </fix-composite>
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+            line="13"
+            column="22"
+            startOffset="445"
+            endLine="13"
+            endColumn="31"
+            endOffset="454"/>
+    </incident>
+
+    <incident
+        id="UseKtx"
+        severity="warning"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?">
+        <fix-composite
+            description="Replace with the edit extension function"
+            family="Replace with the edit extension function"
+            robot="true"
+            independent="true">
+            <fix-replace
+                description="Replace with edit"
+                robot="true"
+                independent="true"
+                oldString="edit("
+                replacement="edit"
+                reformat="value"
+                imports="androidx.core.content.edit"
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="619"
+                    endOffset="624"/>
+            </fix-replace>
+            <fix-replace
+                description="Replace with  {"
+                robot="true"
+                independent="true"
+                oldString=")"
+                replacement=" {"
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="624"
+                    endOffset="625"/>
+            </fix-replace>
+            <fix-replace
+                description="Delete &quot;.&quot;"
+                robot="true"
+                independent="true"
+                oldString="."
+                replacement=""
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="625"
+                    endOffset="626"/>
+            </fix-replace>
+            <fix-replace
+                description="Replace with }"
+                robot="true"
+                independent="true"
+                oldString=".apply()"
+                replacement="}"
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="660"
+                    endOffset="668"/>
+            </fix-replace>
+        </fix-composite>
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+            line="17"
+            column="22"
+            startOffset="616"
+            endLine="17"
+            endColumn="31"
+            endOffset="625"/>
+    </incident>
+
+    <incident
+        id="UseKtx"
+        severity="warning"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?">
+        <fix-composite
+            description="Replace with the edit extension function"
+            family="Replace with the edit extension function"
+            robot="true"
+            independent="true">
+            <fix-replace
+                description="Replace with edit"
+                robot="true"
+                independent="true"
+                oldString="edit("
+                replacement="edit"
+                reformat="value"
+                imports="androidx.core.content.edit"
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="773"
+                    endOffset="778"/>
+            </fix-replace>
+            <fix-replace
+                description="Replace with  {"
+                robot="true"
+                independent="true"
+                oldString=")"
+                replacement=" {"
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="778"
+                    endOffset="779"/>
+            </fix-replace>
+            <fix-replace
+                description="Delete &quot;.&quot;"
+                robot="true"
+                independent="true"
+                oldString="."
+                replacement=""
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="779"
+                    endOffset="780"/>
+            </fix-replace>
+            <fix-replace
+                description="Replace with }"
+                robot="true"
+                independent="true"
+                oldString=".apply()"
+                replacement="}"
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="811"
+                    endOffset="819"/>
+            </fix-replace>
+        </fix-composite>
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+            line="21"
+            column="22"
+            startOffset="770"
+            endLine="21"
+            endColumn="31"
+            endOffset="779"/>
+    </incident>
+
+    <incident
+        id="UseKtx"
+        severity="warning"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?">
+        <fix-composite
+            description="Replace with the edit extension function"
+            family="Replace with the edit extension function"
+            robot="true"
+            independent="true">
+            <fix-replace
+                description="Replace with edit"
+                robot="true"
+                independent="true"
+                oldString="edit("
+                replacement="edit"
+                reformat="value"
+                imports="androidx.core.content.edit"
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="924"
+                    endOffset="929"/>
+            </fix-replace>
+            <fix-replace
+                description="Replace with  {"
+                robot="true"
+                independent="true"
+                oldString=")"
+                replacement=" {"
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="929"
+                    endOffset="930"/>
+            </fix-replace>
+            <fix-replace
+                description="Delete &quot;.&quot;"
+                robot="true"
+                independent="true"
+                oldString="."
+                replacement=""
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="930"
+                    endOffset="931"/>
+            </fix-replace>
+            <fix-replace
+                description="Replace with }"
+                robot="true"
+                independent="true"
+                oldString=".apply()"
+                replacement="}"
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="962"
+                    endOffset="970"/>
+            </fix-replace>
+        </fix-composite>
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+            line="25"
+            column="22"
+            startOffset="921"
+            endLine="25"
+            endColumn="31"
+            endOffset="930"/>
+    </incident>
+
+    <incident
+        id="UseKtx"
+        severity="warning"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?">
+        <fix-composite
+            description="Replace with the edit extension function"
+            family="Replace with the edit extension function"
+            robot="true"
+            independent="true">
+            <fix-replace
+                description="Replace with edit"
+                robot="true"
+                independent="true"
+                oldString="edit("
+                replacement="edit"
+                reformat="value"
+                imports="androidx.core.content.edit"
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="1096"
+                    endOffset="1101"/>
+            </fix-replace>
+            <fix-replace
+                description="Replace with  {"
+                robot="true"
+                independent="true"
+                oldString=")"
+                replacement=" {"
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="1101"
+                    endOffset="1102"/>
+            </fix-replace>
+            <fix-replace
+                description="Delete &quot;.&quot;"
+                robot="true"
+                independent="true"
+                oldString="."
+                replacement=""
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="1102"
+                    endOffset="1103"/>
+            </fix-replace>
+            <fix-replace
+                description="Replace with }"
+                robot="true"
+                independent="true"
+                oldString=".apply()"
+                replacement="}"
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="1146"
+                    endOffset="1154"/>
+            </fix-replace>
+        </fix-composite>
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+            line="29"
+            column="22"
+            startOffset="1093"
+            endLine="29"
+            endColumn="31"
+            endOffset="1102"/>
+    </incident>
+
+    <incident
+        id="UseKtx"
+        severity="warning"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?">
+        <fix-composite
+            description="Replace with the edit extension function"
+            family="Replace with the edit extension function"
+            robot="true"
+            independent="true">
+            <fix-replace
+                description="Replace with edit"
+                robot="true"
+                independent="true"
+                oldString="edit("
+                replacement="edit"
+                reformat="value"
+                imports="androidx.core.content.edit"
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="1279"
+                    endOffset="1284"/>
+            </fix-replace>
+            <fix-replace
+                description="Replace with  {"
+                robot="true"
+                independent="true"
+                oldString=")"
+                replacement=" {"
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="1284"
+                    endOffset="1285"/>
+            </fix-replace>
+            <fix-replace
+                description="Delete &quot;.&quot;"
+                robot="true"
+                independent="true"
+                oldString="."
+                replacement=""
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="1285"
+                    endOffset="1286"/>
+            </fix-replace>
+            <fix-replace
+                description="Replace with }"
+                robot="true"
+                independent="true"
+                oldString=".apply()"
+                replacement="}"
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="1339"
+                    endOffset="1347"/>
+            </fix-replace>
+        </fix-composite>
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+            line="33"
+            column="22"
+            startOffset="1276"
+            endLine="33"
+            endColumn="31"
+            endOffset="1285"/>
+    </incident>
+
+    <incident
+        id="UseKtx"
+        severity="warning"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?">
+        <fix-composite
+            description="Replace with the edit extension function"
+            family="Replace with the edit extension function"
+            robot="true"
+            independent="true">
+            <fix-replace
+                description="Replace with edit"
+                robot="true"
+                independent="true"
+                oldString="edit("
+                replacement="edit"
+                reformat="value"
+                imports="androidx.core.content.edit"
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="1460"
+                    endOffset="1465"/>
+            </fix-replace>
+            <fix-replace
+                description="Replace with  {"
+                robot="true"
+                independent="true"
+                oldString=")"
+                replacement=" {"
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="1465"
+                    endOffset="1466"/>
+            </fix-replace>
+            <fix-replace
+                description="Delete &quot;.&quot;"
+                robot="true"
+                independent="true"
+                oldString="."
+                replacement=""
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="1466"
+                    endOffset="1467"/>
+            </fix-replace>
+            <fix-replace
+                description="Replace with }"
+                robot="true"
+                independent="true"
+                oldString=".apply()"
+                replacement="}"
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="1504"
+                    endOffset="1512"/>
+            </fix-replace>
+        </fix-composite>
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+            line="37"
+            column="22"
+            startOffset="1457"
+            endLine="37"
+            endColumn="31"
+            endOffset="1466"/>
+    </incident>
+
+    <incident
+        id="UseKtx"
+        severity="warning"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?">
+        <fix-composite
+            description="Replace with the edit extension function"
+            family="Replace with the edit extension function"
+            robot="true"
+            independent="true">
+            <fix-replace
+                description="Replace with edit"
+                robot="true"
+                independent="true"
+                oldString="edit("
+                replacement="edit"
+                reformat="value"
+                imports="androidx.core.content.edit"
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="1612"
+                    endOffset="1617"/>
+            </fix-replace>
+            <fix-replace
+                description="Replace with  {"
+                robot="true"
+                independent="true"
+                oldString=")"
+                replacement=" {"
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="1617"
+                    endOffset="1618"/>
+            </fix-replace>
+            <fix-replace
+                description="Delete &quot;.&quot;"
+                robot="true"
+                independent="true"
+                oldString="."
+                replacement=""
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="1618"
+                    endOffset="1619"/>
+            </fix-replace>
+            <fix-replace
+                description="Replace with }"
+                robot="true"
+                independent="true"
+                oldString=".apply()"
+                replacement="}"
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="1649"
+                    endOffset="1657"/>
+            </fix-replace>
+        </fix-composite>
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+            line="41"
+            column="22"
+            startOffset="1609"
+            endLine="41"
+            endColumn="31"
+            endOffset="1618"/>
+    </incident>
+
+    <incident
+        id="UseKtx"
+        severity="warning"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?">
+        <fix-composite
+            description="Replace with the edit extension function"
+            family="Replace with the edit extension function"
+            robot="true"
+            independent="true">
+            <fix-replace
+                description="Replace with edit"
+                robot="true"
+                independent="true"
+                oldString="edit("
+                replacement="edit"
+                reformat="value"
+                imports="androidx.core.content.edit"
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="1838"
+                    endOffset="1843"/>
+            </fix-replace>
+            <fix-replace
+                description="Replace with  {"
+                robot="true"
+                independent="true"
+                oldString=")"
+                replacement=" {"
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="1843"
+                    endOffset="1844"/>
+            </fix-replace>
+            <fix-replace
+                description="Delete &quot;.&quot;"
+                robot="true"
+                independent="true"
+                oldString="."
+                replacement=""
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="1857"
+                    endOffset="1858"/>
+            </fix-replace>
+            <fix-replace
+                description="Replace with }"
+                robot="true"
+                independent="true"
+                oldString=".apply()"
+                replacement="}"
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="2052"
+                    endOffset="2060"/>
+            </fix-replace>
+            <fix-replace
+                description="Replace with     "
+                robot="true"
+                independent="true"
+                oldString=""
+                replacement="    "
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="1845"
+                    endOffset="1845"/>
+            </fix-replace>
+            <fix-replace
+                description="Replace with     "
+                robot="true"
+                independent="true"
+                oldString=""
+                replacement="    "
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="1906"
+                    endOffset="1906"/>
+            </fix-replace>
+            <fix-replace
+                description="Replace with     "
+                robot="true"
+                independent="true"
+                oldString=""
+                replacement="    "
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="1948"
+                    endOffset="1948"/>
+            </fix-replace>
+            <fix-replace
+                description="Replace with     "
+                robot="true"
+                independent="true"
+                oldString=""
+                replacement="    "
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="1996"
+                    endOffset="1996"/>
+            </fix-replace>
+        </fix-composite>
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+            line="47"
+            column="9"
+            startOffset="1835"
+            endLine="47"
+            endColumn="18"
+            endOffset="1844"/>
+    </incident>
+
+    <incident
+        id="UseKtx"
+        severity="warning"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?">
+        <fix-composite
+            description="Replace with the edit extension function"
+            family="Replace with the edit extension function"
+            robot="true"
+            independent="true">
+            <fix-replace
+                description="Replace with edit"
+                robot="true"
+                independent="true"
+                oldString="edit("
+                replacement="edit"
+                reformat="value"
+                imports="androidx.core.content.edit"
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="2104"
+                    endOffset="2109"/>
+            </fix-replace>
+            <fix-replace
+                description="Replace with  {"
+                robot="true"
+                independent="true"
+                oldString=")"
+                replacement=" {"
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="2109"
+                    endOffset="2110"/>
+            </fix-replace>
+            <fix-replace
+                description="Delete &quot;.&quot;"
+                robot="true"
+                independent="true"
+                oldString="."
+                replacement=""
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="2123"
+                    endOffset="2124"/>
+            </fix-replace>
+            <fix-replace
+                description="Replace with }"
+                robot="true"
+                independent="true"
+                oldString=".apply()"
+                replacement="}"
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="2260"
+                    endOffset="2268"/>
+            </fix-replace>
+            <fix-replace
+                description="Replace with     "
+                robot="true"
+                independent="true"
+                oldString=""
+                replacement="    "
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="2111"
+                    endOffset="2111"/>
+            </fix-replace>
+            <fix-replace
+                description="Replace with     "
+                robot="true"
+                independent="true"
+                oldString=""
+                replacement="    "
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="2140"
+                    endOffset="2140"/>
+            </fix-replace>
+            <fix-replace
+                description="Replace with     "
+                robot="true"
+                independent="true"
+                oldString=""
+                replacement="    "
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="2175"
+                    endOffset="2175"/>
+            </fix-replace>
+            <fix-replace
+                description="Replace with     "
+                robot="true"
+                independent="true"
+                oldString=""
+                replacement="    "
+                priority="0">
+                <range
+                    file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+                    startOffset="2213"
+                    endOffset="2213"/>
+            </fix-replace>
+        </fix-composite>
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/Prefs.kt"
+            line="56"
+            column="9"
+            startOffset="2101"
+            endLine="56"
+            endColumn="18"
+            endOffset="2110"/>
+    </incident>
+
+    <incident
+        id="UseKtx"
+        severity="warning"
+        message="Use the KTX extension function `String.toColorInt` instead?">
+        <fix-replace
+            description="Replace with the toColorInt extension function"
+            family="Replace with the toColorInt extension function"
+            robot="true"
+            independent="true"
+            oldString="Color.parseColor(&quot;#0A0A0D&quot;)"
+            replacement="&quot;#0A0A0D&quot;.toColorInt()"
+            reformat="value"
+            imports="androidx.core.graphics.toColorInt"
+            priority="0">
+            <range
+                file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/QrScannerActivity.kt"
+                startOffset="2277"
+                endOffset="2304"/>
+        </fix-replace>
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/QrScannerActivity.kt"
+            line="63"
+            column="32"
+            startOffset="2277"
+            endLine="63"
+            endColumn="59"
+            endOffset="2304"/>
+    </incident>
+
+    <incident
+        id="UseKtx"
+        severity="warning"
+        message="Use the KTX extension function `String.toColorInt` instead?">
+        <fix-replace
+            description="Replace with the toColorInt extension function"
+            family="Replace with the toColorInt extension function"
+            robot="true"
+            independent="true"
+            oldString="Color.parseColor(&quot;#F0F2F7&quot;)"
+            replacement="&quot;#F0F2F7&quot;.toColorInt()"
+            reformat="value"
+            imports="androidx.core.graphics.toColorInt"
+            priority="0">
+            <range
+                file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/QrScannerActivity.kt"
+                startOffset="2932"
+                endOffset="2959"/>
+        </fix-replace>
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/QrScannerActivity.kt"
+            line="85"
+            column="26"
+            startOffset="2932"
+            endLine="85"
+            endColumn="53"
+            endOffset="2959"/>
+    </incident>
+
+    <incident
+        id="UseKtx"
+        severity="warning"
+        message="Use the KTX extension function `String.toUri` instead?">
+        <fix-replace
+            description="Replace with the toUri extension function"
+            family="Replace with the toUri extension function"
+            robot="true"
+            independent="true"
+            oldString="Uri.parse(rawText.trim())"
+            replacement="rawText.trim().toUri()"
+            reformat="value"
+            imports="androidx.core.net.toUri"
+            priority="0">
+            <range
+                file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/QrScannerActivity.kt"
+                startOffset="10783"
+                endOffset="10808"/>
+        </fix-replace>
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/QrScannerActivity.kt"
+            line="290"
+            column="33"
+            startOffset="10783"
+            endLine="290"
+            endColumn="58"
+            endOffset="10808"/>
+    </incident>
+
+    <incident
+        id="UseKtx"
+        severity="warning"
+        message="Use the KTX extension function `String.toColorInt` instead?">
+        <fix-replace
+            description="Replace with the toColorInt extension function"
+            family="Replace with the toColorInt extension function"
+            robot="true"
+            independent="true"
+            oldString="Color.parseColor(&quot;#880A0A0D&quot;)"
+            replacement="&quot;#880A0A0D&quot;.toColorInt()"
+            reformat="value"
+            imports="androidx.core.graphics.toColorInt"
+            priority="0">
+            <range
+                file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/QrScannerActivity.kt"
+                startOffset="11628"
+                endOffset="11657"/>
+        </fix-replace>
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/QrScannerActivity.kt"
+            line="310"
+            column="53"
+            startOffset="11628"
+            endLine="310"
+            endColumn="82"
+            endOffset="11657"/>
+    </incident>
+
+    <incident
+        id="UseKtx"
+        severity="warning"
+        message="Use the KTX extension function `String.toColorInt` instead?">
+        <fix-replace
+            description="Replace with the toColorInt extension function"
+            family="Replace with the toColorInt extension function"
+            robot="true"
+            independent="true"
+            oldString="Color.parseColor(&quot;#880A0A0D&quot;)"
+            replacement="&quot;#880A0A0D&quot;.toColorInt()"
+            reformat="value"
+            imports="androidx.core.graphics.toColorInt"
+            priority="0">
+            <range
+                file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/QrScannerActivity.kt"
+                startOffset="11628"
+                endOffset="11657"/>
+        </fix-replace>
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/QrScannerActivity.kt"
+            line="310"
+            column="53"
+            startOffset="11628"
+            endLine="310"
+            endColumn="82"
+            endOffset="11657"/>
+    </incident>
+
+    <incident
+        id="UseKtx"
+        severity="warning"
+        message="Use the KTX extension function `String.toColorInt` instead?">
+        <fix-replace
+            description="Replace with the toColorInt extension function"
+            family="Replace with the toColorInt extension function"
+            robot="true"
+            independent="true"
+            oldString="Color.parseColor(&quot;#7CF0C5&quot;)"
+            replacement="&quot;#7CF0C5&quot;.toColorInt()"
+            reformat="value"
+            imports="androidx.core.graphics.toColorInt"
+            priority="0">
+            <range
+                file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/QrScannerActivity.kt"
+                startOffset="11746"
+                endOffset="11773"/>
+        </fix-replace>
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/QrScannerActivity.kt"
+            line="312"
+            column="21"
+            startOffset="11746"
+            endLine="312"
+            endColumn="48"
+            endOffset="11773"/>
+    </incident>
+
+    <incident
+        id="UseKtx"
+        severity="warning"
+        message="Use the KTX extension function `String.toColorInt` instead?">
+        <fix-replace
+            description="Replace with the toColorInt extension function"
+            family="Replace with the toColorInt extension function"
+            robot="true"
+            independent="true"
+            oldString="Color.parseColor(&quot;#7CF0C5&quot;)"
+            replacement="&quot;#7CF0C5&quot;.toColorInt()"
+            reformat="value"
+            imports="androidx.core.graphics.toColorInt"
+            priority="0">
+            <range
+                file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/QrScannerActivity.kt"
+                startOffset="11746"
+                endOffset="11773"/>
+        </fix-replace>
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/QrScannerActivity.kt"
+            line="312"
+            column="21"
+            startOffset="11746"
+            endLine="312"
+            endColumn="48"
+            endOffset="11773"/>
+    </incident>
+
+    <incident
+        id="ClickableViewAccessibility"
+        severity="warning"
+        message="Custom view `BloodEditor` overrides `onTouchEvent` but not `performClick`">
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*0}/org/bloodlang/ui/BloodEditor.java"
+            line="104"
+            column="30"
+            startOffset="3923"
+            endLine="104"
+            endColumn="42"
+            endOffset="3935"/>
+    </incident>
+
+    <incident
+        id="ClickableViewAccessibility"
+        severity="warning"
+        message="Custom view `BloodView` overrides `onTouchEvent` but not `performClick`">
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*0}/org/bloodlang/ui/BloodView.java"
+            line="991"
+            column="30"
+            startOffset="40445"
+            endLine="991"
+            endColumn="42"
+            endOffset="40457"/>
+    </incident>
+
+    <incident
+        id="SetTextI18n"
+        severity="warning"
+        message="String literal in `setText` can not be translated. Use Android resources instead.">
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/MainActivity.kt"
+            line="82"
+            column="29"
+            startOffset="2755"
+            endLine="82"
+            endColumn="99"
+            endOffset="2825"/>
+    </incident>
+
+    <incident
+        id="SetTextI18n"
+        severity="warning"
+        message="String literal in `setText` can not be translated. Use Android resources instead.">
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/QrScannerActivity.kt"
+            line="84"
+            column="21"
+            startOffset="2867"
+            endLine="84"
+            endColumn="59"
+            endOffset="2905"/>
+    </incident>
+
+    <incident
+        id="SetTextI18n"
+        severity="warning"
+        message="String literal in `setText` can not be translated. Use Android resources instead.">
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/QrScannerActivity.kt"
+            line="135"
+            column="36"
+            startOffset="4484"
+            endLine="135"
+            endColumn="83"
+            endOffset="4531"/>
+    </incident>
+
+    <incident
+        id="SetTextI18n"
+        severity="warning"
+        message="String literal in `setText` can not be translated. Use Android resources instead.">
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/QrScannerActivity.kt"
+            line="178"
+            column="32"
+            startOffset="6173"
+            endLine="178"
+            endColumn="51"
+            endOffset="6192"/>
+    </incident>
+
+    <incident
+        id="SetTextI18n"
+        severity="warning"
+        message="Do not concatenate text displayed with `setText`. Use resource string with placeholders.">
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/QrScannerActivity.kt"
+            line="237"
+            column="55"
+            startOffset="8681"
+            endLine="237"
+            endColumn="78"
+            endOffset="8704"/>
+    </incident>
+
+    <incident
+        id="SetTextI18n"
+        severity="warning"
+        message="String literal in `setText` can not be translated. Use Android resources instead.">
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/QrScannerActivity.kt"
+            line="237"
+            column="56"
+            startOffset="8682"
+            endLine="237"
+            endColumn="70"
+            endOffset="8696"/>
+    </incident>
+
+    <incident
+        id="SetTextI18n"
+        severity="warning"
+        message="String literal in `setText` can not be translated. Use Android resources instead.">
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/QrScannerActivity.kt"
+            line="241"
+            column="32"
+            startOffset="8802"
+            endLine="241"
+            endColumn="53"
+            endOffset="8823"/>
+    </incident>
+
+    <incident
+        id="SetTextI18n"
+        severity="warning"
+        message="String literal in `setText` can not be translated. Use Android resources instead.">
+        <location
+            file="${:app*debug*MAIN*sourceProvider*0*javaDir*2}/dev/mattstyles333/omarchyremote/QrScannerActivity.kt"
+            line="272"
+            column="60"
+            startOffset="10303"
+            endLine="272"
+            endColumn="95"
+            endOffset="10338"/>
+    </incident>
+
+</incidents>
