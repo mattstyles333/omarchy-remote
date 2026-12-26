@@ -90,6 +90,10 @@ class RemoteClient(
         emitConn(status, lastError)
     }
 
+    fun reportError(msg: String) {
+        main.post { emitConn("error", msg) }
+    }
+
     fun pair(rawUrl: String, pairCode: String, deviceName: String = defaultDeviceName()) {
         val baseUrl = normalizeBaseUrl(rawUrl)
         if (baseUrl.isBlank() || pairCode.isBlank()) {
@@ -109,7 +113,8 @@ class RemoteClient(
 
         client.newCall(request).enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
-                main.post { emitConn("error", e.message ?: "Pairing failed") }
+                val reason = e.message?.takeIf { it.isNotBlank() } ?: "network error"
+                main.post { emitConn("error", "Cannot reach PC: $reason") }
             }
 
             override fun onResponse(call: Call, response: Response) {
@@ -120,8 +125,11 @@ class RemoteClient(
                     val token = obj?.get("device_token")?.jsonPrimitive?.contentOrNull.orEmpty()
                     val id = obj?.get("device_id")?.jsonPrimitive?.contentOrNull.orEmpty()
                     val host = obj?.get("host")?.jsonPrimitive?.contentOrNull.orEmpty()
-                    val err = obj?.get("error")?.jsonPrimitive?.contentOrNull
-                        ?: if (!res.isSuccessful) "HTTP ${res.code}" else "Pairing rejected"
+                    val err = when {
+                        res.code == 401 -> "Pair code expired — tap New QR Code"
+                        else -> obj?.get("error")?.jsonPrimitive?.contentOrNull
+                            ?: if (!res.isSuccessful) "HTTP ${res.code}" else "Pairing rejected"
+                    }
 
                     main.post {
                         if (res.isSuccessful && ok && token.isNotBlank()) {

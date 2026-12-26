@@ -5,149 +5,151 @@ import qs.Ui as Ui
 import "../Model.js" as Model
 import "../Qr.js" as Qr
 
-Column {
+ModuleList {
   id: root
   property var context: null
   readonly property var svc: context?.svc ?? null
-  readonly property var gaps: Commons.Style.spacing
   readonly property var activePair: svc?.activePair ?? null
   readonly property string pairUri: String(activePair?.uri ?? "")
   readonly property string pairCode: String(activePair?.code ?? "")
-  property var qrMatrix: null
-  width: parent ? parent.width : Commons.Style.space(400)
-  spacing: gaps.panelGap
-
-  function handle(event) {
-    return false
-  }
+  property string qrDataUri: ""
+  property string qrError: ""
 
   function rebuildQr() {
     if (!pairUri) {
-      qrMatrix = null
-      qrCanvas.requestPaint()
+      qrDataUri = ""
+      qrError = ""
       return
     }
     try {
-      qrMatrix = Qr.encode(pairUri)
+      qrDataUri = Qr.toDataUri(pairUri, 4)
+      qrError = ""
     } catch (err) {
-      qrMatrix = null
+      qrDataUri = ""
+      qrError = String(err && err.message ? err.message : err)
     }
-    qrCanvas.requestPaint()
   }
 
   onPairUriChanged: rebuildQr()
   Component.onCompleted: rebuildQr()
 
-  Ui.PanelSectionHeader { text: "Pair Phone" }
-
-  Text {
-    visible: root.svc?.tunnelState === "missing"
+  Column {
     width: root.width
-    text: "opentunnel is missing. Install with:\nyay -S opentunnel-bin"
-    textFormat: Text.PlainText
-    font.family: Commons.Style.font.family
-    font.pixelSize: Commons.Style.space(12)
-    color: Commons.Color.foreground
-    wrapMode: Text.WordWrap
-  }
+    spacing: root.gaps.panelGap
 
-  Rectangle {
-    anchors.horizontalCenter: parent.horizontalCenter
-    visible: root.qrMatrix !== null
-    width: Commons.Style.space(264)
-    height: width
-    radius: Commons.Style.space(8)
-    color: "#ffffff"
+    Ui.PanelSectionHeader { text: "Pair Phone" }
 
-    Canvas {
-      id: qrCanvas
-      anchors.fill: parent
-      anchors.margins: Commons.Style.space(8)
-      onPaint: {
-        const ctx = getContext("2d")
-        ctx.fillStyle = "#ffffff"
-        ctx.fillRect(0, 0, width, height)
-        const qr = root.qrMatrix
-        if (!qr || !qr.modules || !qr.size) return
-        const quiet = 4
-        const total = qr.size + quiet * 2
-        const cell = Math.floor(Math.min(width, height) / total)
-        if (cell <= 0) return
-        const drawSize = cell * total
-        const ox = Math.floor((width - drawSize) / 2)
-        const oy = Math.floor((height - drawSize) / 2)
-        ctx.fillStyle = "#000000"
-        for (let r = 0; r < qr.size; r++) {
-          const row = qr.modules[r]
-          for (let c = 0; c < qr.size; c++) {
-            if (row[c]) {
-              ctx.fillRect(ox + (c + quiet) * cell, oy + (r + quiet) * cell, cell, cell)
-            }
-          }
-        }
+    Label {
+      visible: root.svc?.tunnelState === "missing"
+      width: root.width
+      strong: true
+      text: "opentunnel is missing. Install with: yay -S opentunnel-bin"
+    }
+
+    Label {
+      visible: root.qrError !== ""
+      width: root.width
+      strong: true
+      text: "QR error: " + root.qrError
+    }
+
+    Rectangle {
+      anchors.horizontalCenter: parent.horizontalCenter
+      visible: root.qrDataUri !== ""
+      width: Commons.Style.space(264)
+      height: width
+      radius: Commons.Style.space(10)
+      color: "#ffffff"
+
+      Image {
+        id: qrImage
+        anchors.fill: parent
+        anchors.margins: Commons.Style.space(8)
+        source: root.qrDataUri
+        fillMode: Image.PreserveAspectFit
+        smooth: false
+        mipmap: false
+        cache: false
+        asynchronous: false
       }
     }
-  }
 
-  Text {
-    visible: root.activePair === null
-    width: root.width
-    text: root.svc?.running
-      ? "Generate a single-use QR code to pair your phone."
-      : "Start omarchy-remoted to pair a phone."
-    textFormat: Text.PlainText
-    font.family: Commons.Style.font.family
-    font.pixelSize: Commons.Style.space(13)
-    color: Commons.Color.muted
-    wrapMode: Text.WordWrap
-  }
-
-  Column {
-    visible: root.activePair !== null
-    width: root.width
-    spacing: root.gaps.rowGap
-
-    Text {
+    Label {
+      visible: root.activePair === null
       width: root.width
-      text: "Expires in " + Model.formatCountdown(root.svc?.pairCountdown ?? 0)
-      textFormat: Text.PlainText
-      font.family: Commons.Style.font.family
-      font.pixelSize: Commons.Style.space(12)
-      color: Commons.Color.muted
+      caption: true
+      text: root.svc?.running
+        ? "Generating a single-use QR code to pair your phone…"
+        : "Start omarchy-remoted to pair a phone."
     }
-    Text {
-      width: root.width
-      text: "Code: " + root.pairCode
-      textFormat: Text.PlainText
-      font.family: Commons.Style.font.family
-      font.pixelSize: Commons.Style.space(13)
-      font.bold: true
-      color: Commons.Color.foreground
-    }
-    Text {
-      visible: !!(root.svc?.tunnelUrl || root.svc?.lanUrl)
-      width: root.width
-      text: "URL: " + (root.svc?.tunnelUrl || root.svc?.lanUrl || "")
-      textFormat: Text.PlainText
-      font.family: Commons.Style.font.family
-      font.pixelSize: Commons.Style.space(12)
-      color: Commons.Color.muted
-      wrapMode: Text.WrapAnywhere
-    }
-  }
 
-  Row {
-    spacing: root.gaps.controlGap
-    Ui.Button {
-      text: root.activePair ? "New QR Code" : "Generate QR Code"
-      enabled: !!(root.svc?.running) && !root.svc?.busy
-      onClicked: root.svc?.startPair()
-    }
-    Ui.Button {
-      text: "Cancel"
+    Column {
       visible: root.activePair !== null
-      enabled: !root.svc?.busy
-      onClicked: root.svc?.cancelPair()
+      width: root.width
+      spacing: root.gaps.rowGap
+
+      Label {
+        width: root.width
+        caption: true
+        text: "Pair code"
+      }
+
+      Label {
+        width: root.width
+        title: true
+        mono: true
+        text: root.pairCode
+      }
+
+      Row {
+        spacing: root.gaps.controlGap
+        Ui.Button {
+          text: "Copy Link"
+          enabled: root.pairUri !== ""
+          onClicked: root.svc?.copyText(root.pairUri)
+        }
+        Ui.Button {
+          text: "Copy Code"
+          enabled: root.pairCode !== ""
+          onClicked: root.svc?.copyText(root.pairCode)
+        }
+      }
+
+      Label {
+        visible: !!(root.svc?.tunnelUrl || root.svc?.lanUrl)
+        width: root.width
+        caption: true
+        text: root.svc?.tunnelUrl ? "OpenTunnel URL" : "LAN URL"
+      }
+
+      Label {
+        visible: !!(root.svc?.tunnelUrl || root.svc?.lanUrl)
+        width: root.width
+        mono: true
+        wrapMode: Text.WrapAnywhere
+        text: root.svc?.tunnelUrl || root.svc?.lanUrl || ""
+      }
+
+      Label {
+        width: root.width
+        caption: true
+        text: "Expires in " + Model.formatCountdown(root.svc?.pairCountdown ?? 0)
+      }
+    }
+
+    Row {
+      spacing: root.gaps.controlGap
+      Ui.Button {
+        text: root.activePair ? "New QR Code" : "Generate QR Code"
+        enabled: !!(root.svc?.running) && !root.svc?.busy
+        onClicked: root.svc?.startPair()
+      }
+      Ui.Button {
+        text: "Cancel"
+        visible: root.activePair !== null
+        enabled: !root.svc?.busy
+        onClicked: root.svc?.cancelPair()
+      }
     }
   }
 }

@@ -4,122 +4,131 @@ import qs.Commons as Commons
 import qs.Ui as Ui
 import "../Model.js" as Model
 
-Column {
+ModuleList {
   id: root
   property var context: null
   readonly property var svc: context?.svc ?? null
-  readonly property var gaps: Commons.Style.spacing
-  width: parent ? parent.width : Commons.Style.space(400)
-  spacing: gaps.panelGap
-
-  function handle(event) {
-    return false
+  readonly property string headline: {
+    if (!svc || !svc.running) return "Daemon stopped"
+    if (svc.connectedCount > 0) {
+      return "Connected · " + svc.connectedCount + (svc.connectedCount === 1 ? " phone" : " phones")
+    }
+    if (svc.tunnelState === "up" && svc.tunnelUrl) return "Ready · OpenTunnel live"
+    return "Ready · LAN only"
   }
 
   Column {
     width: root.width
-    spacing: root.gaps.rowGap
-    Ui.PanelSectionHeader { text: "Daemon" }
-    Text {
+    spacing: root.gaps.panelGap
+
+    Label {
       width: root.width
-      text: root.svc ? root.svc.summary : "Daemon stopped"
-      textFormat: Text.PlainText
-      font.family: Commons.Style.font.family
-      font.pixelSize: Commons.Style.space(14)
-      font.bold: true
-      color: root.svc?.running ? Commons.Color.foreground : Commons.Color.muted
-      wrapMode: Text.WordWrap
+      title: true
+      text: root.headline
     }
-    Text {
+
+    Label {
       visible: !!(root.svc?.lastError)
       width: root.width
+      strong: true
       text: root.svc?.lastError ?? ""
-      textFormat: Text.PlainText
-      font.family: Commons.Style.font.family
-      font.pixelSize: Commons.Style.space(12)
-      color: Commons.Color.muted
-      wrapMode: Text.WordWrap
     }
-    Text {
-      width: root.width
-      text: "Input (/dev/uinput): " + (root.svc?.uinputReady ? "ready" : "fallback (ydotool/wtype)")
-      textFormat: Text.PlainText
-      font.family: Commons.Style.font.family
-      font.pixelSize: Commons.Style.space(12)
-      color: Commons.Color.muted
-    }
-    Text {
-      width: root.width
-      text: "Connected phones: " + String(root.svc?.connectedCount ?? 0)
-      textFormat: Text.PlainText
-      font.family: Commons.Style.font.family
-      font.pixelSize: Commons.Style.space(12)
-      color: Commons.Color.foreground
-    }
-  }
 
-  Column {
-    width: root.width
-    spacing: root.gaps.rowGap
-    Ui.PanelSectionHeader { text: "OpenTunnel" }
-    Text {
+    Column {
       width: root.width
-      text: Model.tunnelLabel(root.svc?.tunnelState ?? "down")
-      textFormat: Text.PlainText
-      font.family: Commons.Style.font.family
-      font.pixelSize: Commons.Style.space(13)
-      color: Commons.Color.foreground
-    }
-    Text {
-      visible: !!(root.svc?.tunnelUrl)
-      width: root.width
-      text: root.svc?.tunnelUrl ?? ""
-      textFormat: Text.PlainText
-      font.family: Commons.Style.font.family
-      font.pixelSize: Commons.Style.space(12)
-      color: Commons.Color.muted
-      wrapMode: Text.WrapAnywhere
-    }
-    Text {
-      visible: root.svc?.tunnelState === "missing"
-      width: root.width
-      text: "Install with: yay -S opentunnel-bin"
-      textFormat: Text.PlainText
-      font.family: Commons.Style.font.family
-      font.pixelSize: Commons.Style.space(12)
-      color: Commons.Color.muted
-      wrapMode: Text.WordWrap
-    }
-    Row {
-      spacing: root.gaps.controlGap
-      Ui.Button {
-        text: "Copy URL"
-        enabled: !!(root.svc?.tunnelUrl)
-        onClicked: root.svc?.copyText(root.svc.tunnelUrl)
+      spacing: root.gaps.rowGap
+      Ui.PanelSectionHeader { text: "Tunnel" }
+
+      Label {
+        width: root.width
+        text: Model.tunnelLabel(root.svc?.tunnelState ?? "down")
       }
-      Ui.Button {
-        text: root.svc?.tunnelState === "up" || root.svc?.tunnelState === "starting" ? "Stop Tunnel" : "Start Tunnel"
-        enabled: !!(root.svc?.running) && !root.svc?.busy && root.svc?.tunnelState !== "missing"
-        onClicked: {
-          if (root.svc.tunnelState === "up" || root.svc.tunnelState === "starting") root.svc.stopTunnel()
-          else root.svc.startTunnel()
+
+      Label {
+        visible: !!(root.svc?.tunnelUrl)
+        width: root.width
+        caption: true
+        text: "URL"
+      }
+
+      Label {
+        visible: !!(root.svc?.tunnelUrl)
+        width: root.width
+        mono: true
+        wrapMode: Text.WrapAnywhere
+        text: root.svc?.tunnelUrl ?? ""
+      }
+
+      Label {
+        visible: root.svc?.tunnelState === "missing"
+        width: root.width
+        strong: true
+        text: "Install with: yay -S opentunnel-bin"
+      }
+
+      Row {
+        spacing: root.gaps.controlGap
+        Ui.Button {
+          text: "Copy URL"
+          enabled: !!(root.svc?.tunnelUrl)
+          onClicked: root.svc?.copyText(root.svc.tunnelUrl)
+        }
+        Ui.Button {
+          text: root.svc?.tunnelState === "up" || root.svc?.tunnelState === "starting" ? "Stop Tunnel" : "Start Tunnel"
+          enabled: !!(root.svc?.running) && !root.svc?.busy && root.svc?.tunnelState !== "missing"
+          onClicked: {
+            if (root.svc.tunnelState === "up" || root.svc.tunnelState === "starting") root.svc.stopTunnel()
+            else root.svc.startTunnel()
+          }
         }
       }
     }
-  }
 
-  Row {
-    width: root.width
-    spacing: root.gaps.controlGap
-    Ui.Button {
-      text: "Disconnect All"
-      enabled: !!(root.svc?.running) && (root.svc?.connectedCount ?? 0) > 0 && !root.svc?.busy
-      onClicked: root.svc?.disconnectAll()
+    Column {
+      width: root.width
+      spacing: root.gaps.rowGap
+      Ui.PanelSectionHeader { text: "System" }
+
+      Label {
+        width: root.width
+        caption: true
+        text: "Input driver"
+      }
+      Label {
+        width: root.width
+        text: root.svc?.uinputReady ? "/dev/uinput active" : "Fallback (ydotool/wtype)"
+      }
+
+      Label {
+        width: root.width
+        caption: true
+        text: "Connected phones"
+      }
+      Label {
+        width: root.width
+        strong: true
+        text: String(root.svc?.connectedCount ?? 0)
+      }
     }
-    Ui.Button {
-      text: "Refresh"
-      enabled: !root.svc?.busy
-      onClicked: root.svc?.refresh()
+
+    Column {
+      width: root.width
+      spacing: root.gaps.rowGap
+      Ui.PanelSectionHeader { text: "Actions" }
+
+      Row {
+        spacing: root.gaps.controlGap
+        Ui.Button {
+          text: "Disconnect All"
+          enabled: !!(root.svc?.running) && (root.svc?.connectedCount ?? 0) > 0 && !root.svc?.busy
+          onClicked: root.svc?.disconnectAll()
+        }
+        Ui.Button {
+          text: "Refresh"
+          enabled: !root.svc?.busy
+          onClicked: root.svc?.refresh()
+        }
+      }
     }
   }
 }

@@ -459,3 +459,33 @@ function encode(text) {
     modules: bestModules
   }
 }
+
+function toSvg(text, quiet) {
+  var q = (quiet === undefined || quiet === null) ? 4 : Math.max(0, Math.floor(Number(quiet)))
+  var qr = encode(text)
+  var size = qr.size
+  var total = size + q * 2
+  var parts = []
+  for (var r = 0; r < size; r++) {
+    var row = qr.modules[r]
+    var c = 0
+    while (c < size) {
+      if (!row[c]) {
+        c++
+        continue
+      }
+      var start = c
+      while (c < size && row[c]) c++
+      var run = c - start
+      parts.push("M" + (start + q) + " " + (r + q) + "h" + run + "v1h-" + run + "z")
+    }
+  }
+  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + total + ' ' + total + '" shape-rendering="crispEdges">'
+    + '<rect width="' + total + '" height="' + total + '" fill="#ffffff"/>'
+    + '<path fill="#000000" d="' + parts.join("") + '"/>'
+    + '</svg>'
+}
+
+function toDataUri(text, quiet) {
+  return "data:image/svg+xml;utf8," + encodeURIComponent(toSvg(text, quiet))
+}
