@@ -63,7 +63,7 @@ curl -sf http://127.0.0.1:17842/health
 Check the local admin endpoint without printing the token:
 
 ```bash
-curl -sf -H "X-Control-Token: $(cat ~/.local/state/omarchy-remote/control.token)" http://127.0.0.1:17843/admin/status
+curl -sf -H @<(printf 'X-Control-Token: %s\n' "$(cat ~/.local/state/omarchy-remote/control.token)") http://127.0.0.1:17843/admin/status
 ```
 
 ### 5. Check `/dev/uinput` writability

@@ -1,0 +1,107 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      BLOOD_VERSION: 0.0.23
+      BLOOD_SHA256: 22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a
+      NDK_VERSION: 30.0.16248370
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install clang
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang
+
+      - name: Install Blood
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/blood.tar.gz"
+          curl -fsSL --retry 3 -o "$archive" \
+            "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-linux-x86_64.tar.gz"
+          echo "$BLOOD_SHA256  $archive" | sha256sum -c
+          mkdir -p "$RUNNER_TEMP/blood"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/blood"
+          echo "BLOOD_BIN=$RUNNER_TEMP/blood/blood" >> "$GITHUB_ENV"
+
+      - name: Build Linux x86_64 daemon
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cd blood
+          BLOOD_TOOLCHAIN=local "$BLOOD_BIN" pkg fetch
+          BLOOD_TOOLCHAIN=local "$BLOOD_BIN" check .
+          BLOOD_TOOLCHAIN=local "$BLOOD_BIN" lint proto daemon phone
+          BLOOD_TOOLCHAIN=local "$BLOOD_BIN" build remote_daemon.main -o ../dist/omarchy-remoted-linux-x86_64
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools platforms;android-37.0 ndk;${{ env.NDK_VERSION }}
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Android APK
+        run: |
+          set -euo pipefail
+          cd android
+          ./gradlew :app:lintDebug :app:assembleDebug --no-daemon
+
+      - name: Stage release artifacts
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist/omarchy-remote.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk "dist/omarchy-remote-${GITHUB_REF_NAME}.apk"
+          (
+            cd dist
+            sha256sum \
+              omarchy-remoted-linux-x86_64 \
+              omarchy-remote.apk \
+              "omarchy-remote-${GITHUB_REF_NAME}.apk" \
+              > SHA256SUMS.txt
+          )
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: omarchy-remote-dist
+          path: dist/
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" --clobber \
+              dist/omarchy-remoted-linux-x86_64 \
+              dist/omarchy-remote.apk \
+              "dist/omarchy-remote-${TAG}.apk" \
+              dist/SHA256SUMS.txt
+          else
+            gh release create "$TAG" --title "$TAG" --generate-notes \
+              dist/omarchy-remoted-linux-x86_64 \
+              dist/omarchy-remote.apk \
+              "dist/omarchy-remote-${TAG}.apk" \
+              dist/SHA256SUMS.txt
+          fi
