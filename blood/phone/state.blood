@@ -54,6 +54,7 @@ pub enum Msg {
     WinClose { addr: str }
     RunMacro { id: str }
     PairScan
+    PairPaste
     PairManual
     Reconnect
     Disconnect
@@ -190,7 +191,7 @@ pub struct RemoteState {
     pub host: remote_proto.HostState = remote_proto.HostState {}
     pub clipboard: str = ""
     pub prefs: remote_proto.PrefsPayload = remote_proto.PrefsPayload {}
-    pub tab: Tab = .Trackpad
+    pub tab: Tab = .Connect
     pub keyboard_open: bool = false
     pub mods: Mods = Mods {}
     pub hold: kit.Hold = kit.no_hold()

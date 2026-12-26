@@ -215,7 +215,12 @@ priv fn App.hear(mut app: App, code: i32, data: [u8], now_ns: u64) {
     let raw = try { std.text.from_utf8_slice(data)? } catch { _ => return }
     if (code == SLICE_CONN) {
         let conn = try { std.json.decode<remote_proto.ConnStatus>(raw)? } catch { _ => return }
+        let was_connected = app.state.conn.status == "connected"
+        let now_connected = conn.status == "connected"
         app.state.conn = conn
+        if (!was_connected && now_connected && app.state.tab == .Connect) {
+            app.state.tab = .Trackpad
+        }
         app.surface.inner.window.invalidate()
         return
     }
@@ -347,30 +352,29 @@ impl ui.App<Msg> for RemoteState {
         let bg = v.style(ui.Style { bg: .Some(look.ground) })
         v.stack("remote", ui.Box { w: .Fill, h: .Fill, style: bg }) { mut v =>
             v.col("shell", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { top: s.top, bottom: s.bottom } }) { mut v =>
-                // Top connection status header bar
-                let hdr_bg = v.style(ui.Style {
-                    bg: .Some(look.panel)
-                    border: .Some(look.edge)
-                    border_w: 1.0
-                })
-                v.row("header", ui.Box { w: .Fill, h: .Fixed { pt: 48.0 }, align: .Center, justify: .SpaceBetween, pad: ui.Insets { left: 16.0, right: 16.0 }, style: hdr_bg }) { mut v =>
-                    v.row("hdr_left", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                // Minimal frameless top bar flush on ground
+                v.row("header", ui.Box { w: .Fill, h: .Fixed { pt: 48.0 }, align: .Center, justify: .SpaceBetween, gap: 8.0, pad: ui.Insets { left: 20.0, right: 20.0 } }) { mut v =>
+                    v.row("hdr_left", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
                         let dot_color = if (s.conn.status == "connected") { look.live }
+                            else if (s.conn.status == "pairing" || s.conn.status == "connecting") { look.accent }
                             else if (s.conn.status == "error") { look.fail }
                             else { look.soft }
-                        let dot_st = v.style(ui.Style { bg: .Some(dot_color), radius: 5.0 })
-                        v.rect("dot", ui.Box { w: .Fixed { pt: 10.0 }, h: .Fixed { pt: 10.0 }, style: dot_st })
+                        let dot_st = v.style(ui.Style { bg: .Some(dot_color), radius: 4.0 })
+                        v.rect("dot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: dot_st })
                         let title = if (s.conn.host != "") { s.conn.host.clone() }
                             else if (s.host.host != "") { s.host.host.clone() }
                             else { "Omarchy Remote" }
-                        kit.heading(mut v, look, "host", .Title, title, .Ink)
+                        kit.text(mut v, look, "host", .Body, title, .Ink)
+                        let lat_txt = if (s.conn.status == "connected" && s.conn.latency_ms > 0) {
+                            "${s.conn.latency_ms} ms"
+                        } else if (s.conn.status != "") {
+                            s.conn.status.clone()
+                        } else {
+                            "unpaired"
+                        }
+                        kit.text_end(mut v, look, "hdr_stat", .Meta, lat_txt, .Soft)
                     }
-                    let lat_txt = if (s.conn.status == "connected" && s.conn.latency_ms > 0) {
-                        "${s.conn.latency_ms} ms"
-                    } else {
-                        s.conn.status.clone()
-                    }
-                    kit.text_end(mut v, look, "hdr_stat", .Meta, lat_txt, .Soft)
+                    kit.chip(mut v, look, "kbd_chip", "Keys", s.keyboard_open, .ToggleKeyboard)
                 }
 
                 // Active screen body
@@ -383,16 +387,12 @@ impl ui.App<Msg> for RemoteState {
                     }
                 }
 
-                // 4-tab bottom navigation bar
-                let nav_bg = v.style(ui.Style {
-                    bg: .Some(look.panel)
-                    border: .Some(look.edge)
-                    border_w: 1.0
-                })
-                v.row("bottom_nav", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 8.0, top: 6.0, right: 8.0, bottom: 8.0 }, style: nav_bg }) { mut v =>
+                // Frameless 4-tab bottom navigation flush on ground
+                kit.divider(mut v, look, "nav_div")
+                v.row("bottom_nav", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 16.0, top: 8.0, right: 16.0, bottom: 10.0 } }) { mut v =>
                     kit.tabs(
                         mut v, look, "tabs",
-                        ["Trackpad", "Controls", "Hyprland", "Connect"],
+                        ["Pad", "Media", "Desk", "Link"],
                         s.tab.index(),
                         { idx => Msg.SelectTab { tab: idx } }
                     )
@@ -510,6 +510,10 @@ impl ui.App<Msg> for RemoteState {
             }
             .PairScan => {
                 s.out.send_raw(bridge_action_json("pair_scan"))
+                s.out.buzz("click", s.prefs.haptics)
+            }
+            .PairPaste => {
+                s.out.send_raw(bridge_action_json("pair_paste"))
                 s.out.buzz("click", s.prefs.haptics)
             }
             .PairManual => {

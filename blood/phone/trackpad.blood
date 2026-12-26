@@ -1,59 +1,82 @@
-/// Screen 1: Trackpad surface + mouse click strip + quick key strip.
+/// Screen 1: Precision dot-matrix trackpad surface + tactile click row + 4-key action row.
 namespace remote_ui
 
 pub fn draw_trackpad(s: RemoteState, mut v: ui.View<Msg>) {
     let look = s.look
     let pad_bg = v.style(ui.Style {
         bg: .Some(look.panel)
-        border: .Some(if (s.pad_active) { look.accent.with_alpha(0.7) } else { look.edge })
+        border: .Some(if (s.pad_active) { look.accent } else { look.edge })
         border_w: if (s.pad_active) { 1.5 } else { 1.0 }
         radius: look.corner_panel
         clip_children: true
     })
 
-    v.col("trackpad", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets { left: 16.0, top: 8.0, right: 16.0, bottom: 12.0 } }) { mut v =>
-        // Large tactile touch pad surface
+    let pad_w = if (s.width > 40.0) { s.width - 40.0 } else { 320.0 }
+    let pad_h = if (s.height > 260.0) { s.height - 250.0 } else { 420.0 }
+
+    v.col("trackpad", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets { left: 20.0, top: 8.0, right: 20.0, bottom: 16.0 } }) { mut v =>
+        // Thin connection banner only when disconnected
+        if (s.conn.status != "connected") {
+            kit.notice_line(mut v, look, "disc_note", "Disconnected — tap Link to pair", .Soft)
+        }
+
+        // Hero tactile precision trackpad surface with dot-matrix texture & corner reticles
         v.stack("pad_surface", ui.Box { w: .Fill, h: .Fill, style: pad_bg }) { mut v =>
-            // Subtle center hairlines for spatial orientation
-            let hair = v.style(ui.Style { bg: .Some(look.edge.with_alpha(0.35)) })
-            v.col("grid_h", ui.Box { w: .Fill, h: .Fill, justify: .Center }) { mut v =>
-                v.rect("hline", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: hair })
+            let dot_ink = if (s.pad_active) { look.accent.with_alpha(0.24) } else { look.ink.with_alpha(0.14) }
+            let ret_ink = if (s.pad_active) { look.accent.with_alpha(0.65) } else { look.ink.with_alpha(0.28) }
+            v.canvas_static("matrix", ui.Size { w: pad_w, h: pad_h }) { mut c =>
+                let step: f32 = 24.0
+                let dot_stroke = ui.canvas.StrokeStyle { width: 1.5, ink: dot_ink }
+                let cols = (pad_w / step).to_i32()
+                let rows = (pad_h / step).to_i32()
+                for ry in 1..rows {
+                    let y = ry.to_f32() * step
+                    for cx in 1..cols {
+                        let x = cx.to_f32() * step
+                        c.line(ui.canvas.Pt.new(x - 0.75, y), ui.canvas.Pt.new(x + 0.75, y), dot_stroke)
+                    }
+                }
+                // L-shaped corner reticles
+                let ret = ui.canvas.StrokeStyle { width: 1.5, ink: ret_ink }
+                let m: f32 = 14.0
+                let l: f32 = 16.0
+                // Top-left
+                c.line(ui.canvas.Pt.new(m, m), ui.canvas.Pt.new(m + l, m), ret)
+                c.line(ui.canvas.Pt.new(m, m), ui.canvas.Pt.new(m, m + l), ret)
+                // Top-right
+                c.line(ui.canvas.Pt.new(pad_w - m - l, m), ui.canvas.Pt.new(pad_w - m, m), ret)
+                c.line(ui.canvas.Pt.new(pad_w - m, m), ui.canvas.Pt.new(pad_w - m, m + l), ret)
+                // Bottom-left
+                c.line(ui.canvas.Pt.new(m, pad_h - m), ui.canvas.Pt.new(m + l, pad_h - m), ret)
+                c.line(ui.canvas.Pt.new(m, pad_h - m - l), ui.canvas.Pt.new(m, pad_h - m), ret)
+                // Bottom-right
+                c.line(ui.canvas.Pt.new(pad_w - m - l, pad_h - m), ui.canvas.Pt.new(pad_w - m, pad_h - m), ret)
+                c.line(ui.canvas.Pt.new(pad_w - m, pad_h - m - l), ui.canvas.Pt.new(pad_w - m, pad_h - m), ret)
             }
-            v.row("grid_v", ui.Box { w: .Fill, h: .Fill, justify: .Center }) { mut v =>
-                v.rect("vline", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: hair })
-            }
-            // Hint text in the center
-            v.col("hint", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 4.0 }) { mut v =>
-                let label = if (s.pad_active) { "Moving" } else { "Trackpad" }
-                kit.text(mut v, look, "title", .Meta, label, .Soft)
-                kit.text(mut v, look, "sub", .Meta, "1-finger move/tap · 2-finger scroll/right · 3-finger WS", .Soft)
+
+            // Quiet bottom-left whisper status
+            v.col("hint", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets { left: 16.0, bottom: 14.0, right: 16.0 } }) { mut v =>
+                if (s.pad_active) {
+                    kit.text(mut v, look, "state", .Meta, "Tracking", .Accent)
+                } else {
+                    kit.text(mut v, look, "state", .Meta, "Tap · 2-finger scroll · 3-finger workspace", .Soft)
+                }
             }
             v.decorative()
         }
 
-        // Tactile mouse button strip + Keyboard toggle
-        v.row("clicks", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
-            kit.button(mut v, look, "left", "Left", .Quiet, .ClickBtn { btn: "left" })
-            kit.button(mut v, look, "middle", "Mid", .Quiet, .ClickBtn { btn: "middle" })
+        // Tactile Mouse Click Row (2/3 Left Click, 1/3 Right)
+        v.grid("clicks", ui.Box { w: .Fill, h: .Fixed { pt: 54.0 }, gap: 10.0 }, [.Fr { n: 2.0 }, .Fr { n: 1.0 }]) { mut v =>
+            kit.button(mut v, look, "left", "Left Click", .Quiet, .ClickBtn { btn: "left" })
             kit.button(mut v, look, "right", "Right", .Quiet, .ClickBtn { btn: "right" })
-            let kbd_weight: kit.Weight = if (s.keyboard_open) { .Filled } else { .Quiet }
-            kit.button(mut v, look, "kbd", "Keys", kbd_weight, .ToggleKeyboard)
         }
 
-        // Quick key strip
-        v.row("qkeys1", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+        // Clean 4-Key Action Row (Enter is the ONE filled accent button)
+        v.grid("qkeys", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }, [.Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }]) { mut v =>
             kit.button(mut v, look, "esc", "Esc", .Quiet, .TapKey { key: "esc" })
-            kit.button(mut v, look, "tab", "Tab", .Quiet, .TapKey { key: "tab" })
             kit.button(mut v, look, "super", "Super", .Quiet, .TapKey { key: "super" })
-            kit.button(mut v, look, "bksp", "Bksp", .Quiet, .TapKey { key: "backspace" })
+            kit.button(mut v, look, "tab", "Tab", .Quiet, .TapKey { key: "tab" })
             kit.button(mut v, look, "enter", "Enter", .Filled, .TapKey { key: "enter" })
-        }
-        v.row("qkeys2", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
-            kit.button(mut v, look, "kleft", "←", .Quiet, .TapKey { key: "left" })
-            kit.button(mut v, look, "kup", "↑", .Quiet, .TapKey { key: "up" })
-            kit.button(mut v, look, "kdown", "↓", .Quiet, .TapKey { key: "down" })
-            kit.button(mut v, look, "kright", "→", .Quiet, .TapKey { key: "right" })
-            kit.button(mut v, look, "space", "Space", .Quiet, .TapKey { key: "space" })
         }
     }
 }
