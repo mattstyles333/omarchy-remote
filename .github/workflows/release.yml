@@ -79,7 +79,14 @@ jobs:
               > SHA256SUMS.txt
           )
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: omarchy-remote-dist
+          path: dist/
+          if-no-files-found: error
+
       - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
