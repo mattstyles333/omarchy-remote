@@ -1,0 +1,53 @@
+/// Floating keyboard bar riding above Android's soft IME.
+namespace remote_ui
+
+pub fn draw_keyboard_bar(s: RemoteState, mut v: ui.View<Msg>) {
+    let look = s.look
+    let bar_bg = v.style(ui.Style {
+        bg: .Some(look.panel)
+        border: .Some(look.edge)
+        border_w: 1.0
+        radius: look.corner_panel
+    })
+    let bottom_pad = std.num.max<f32>(s.bottom, s.keyboard_h)
+
+    v.col("docked", ui.Box {
+        w: .Fill
+        h: .Fill
+        justify: .End
+        pad: ui.Insets { left: 10.0, top: 8.0, right: 10.0, bottom: bottom_pad + 8.0 }
+    }) { mut v =>
+        v.col("kbd_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.all(10.0), style: bar_bg }) { mut v =>
+            // Modifier toggle chips
+            v.row("mods", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                kit.chip(mut v, look, "ctrl", "Ctrl", s.mods.ctrl, .ToggleMod { mod_name: "ctrl" })
+                kit.chip(mut v, look, "alt", "Alt", s.mods.alt, .ToggleMod { mod_name: "alt" })
+                kit.chip(mut v, look, "super", "Super", s.mods.super_key, .ToggleMod { mod_name: "super" })
+                kit.chip(mut v, look, "shift", "Shift", s.mods.shift, .ToggleMod { mod_name: "shift" })
+            }
+
+            // Shortcut strip
+            v.row("shortcuts", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                kit.button(mut v, look, "copy", "Copy", .Quiet, .Shortcut { key: "copy" })
+                kit.button(mut v, look, "paste", "Paste", .Quiet, .Shortcut { key: "paste" })
+                kit.button(mut v, look, "undo", "Undo", .Quiet, .Shortcut { key: "undo" })
+                kit.button(mut v, look, "close", "Close", .Quiet, .ToggleKeyboard)
+            }
+
+            // Text input row backed by Android's native Editor
+            let field_bg = ui.Style {
+                bg: .Some(look.ground)
+                border: .Some(look.edge)
+                border_w: 1.0
+                radius: look.corner_control
+                color: .Some(look.ink)
+            }
+            v.row("input_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                v.stack("type_wrap", ui.Box { w: .Fill, h: .Fixed { pt: 48.0 } }) { mut v =>
+                    s.fields.declare(mut v, "type_bar", "Text to send to PC", field_bg)
+                }
+                kit.button(mut v, look, "send", "Send", .Filled, .SendText, .Fixed { pt: 72.0 })
+            }
+        }
+    }
+}

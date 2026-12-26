@@ -1,0 +1,102 @@
+/// Screen 4: Connection status, QR/manual pairing, Look picker (Signal/Land/Glass), and trackpad prefs.
+namespace remote_ui
+
+pub fn draw_connect(s: RemoteState, mut v: ui.View<Msg>) {
+    let look = s.look
+    let conn = s.conn
+
+    v.scroll("connect_scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("connect", ui.Box { w: .Fill, h: .Hug, gap: 12.0, pad: ui.Insets { left: 16.0, top: 8.0, right: 16.0, bottom: 20.0 } }) { mut v =>
+            // Connection status card
+            kit.panel(mut v, look, "conn_card") { mut v =>
+                v.col("conn", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.all(14.0) }) { mut v =>
+                    v.row("conn_head", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                        let tone: kit.Tone = if (conn.status == "connected") { .Live }
+                            else if (conn.status == "error") { .Fail }
+                            else { .Soft }
+                        kit.heading(mut v, look, "status", .Title, conn.status, tone)
+                        if (conn.latency_ms > 0) {
+                            kit.text_end(mut v, look, "lat", .Number, "${conn.latency_ms} ms", .Soft)
+                        }
+                    }
+                    if (conn.host != "") {
+                        kit.text(mut v, look, "host", .Body, conn.host, .Ink)
+                    }
+                    if (conn.url != "") {
+                        kit.code(mut v, look, "url", conn.url)
+                    }
+                    if (conn.error != "") {
+                        kit.notice_line(mut v, look, "err", conn.error, .Fail)
+                    }
+                    let uinput_label = if (s.host.uinput_ready) { "Input: uinput ready" } else { "Input: fallback mode" }
+                    kit.text(mut v, look, "uinput", .Meta, uinput_label, .Soft)
+
+                    kit.button(mut v, look, "scan_qr", "Scan QR Code", .Filled, .PairScan)
+                    v.row("conn_acts", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                        kit.button(mut v, look, "recon", "Reconnect", .Quiet, .Reconnect)
+                        kit.button(mut v, look, "disc", "Disconnect", .Quiet, .Disconnect)
+                        kit.button(mut v, look, "unpair", "Unpair", .Quiet, .Unpair)
+                    }
+                }
+            }
+
+            // Manual pairing form
+            kit.section(mut v, look, "manual_sec", "Manual Pair", "Paste tunnel URL and pair code")
+            kit.panel(mut v, look, "manual_card") { mut v =>
+                v.col("manual", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.all(14.0) }) { mut v =>
+                    let field_bg = ui.Style {
+                        bg: .Some(look.ground)
+                        border: .Some(look.edge)
+                        border_w: 1.0
+                        radius: look.corner_control
+                        color: .Some(look.ink)
+                    }
+                    v.stack("url_wrap", ui.Box { w: .Fill, h: .Fixed { pt: 48.0 } }) { mut v =>
+                        s.fields.declare(mut v, "pair_url", "Tunnel URL", field_bg)
+                    }
+                    v.stack("code_wrap", ui.Box { w: .Fill, h: .Fixed { pt: 48.0 } }) { mut v =>
+                        s.fields.declare(mut v, "pair_code", "Pair Code", field_bg)
+                    }
+                    kit.button(mut v, look, "pair_go", "Pair", .Filled, .PairManual)
+                }
+            }
+
+            // Look picker (Signal / Land / Glass) with kit.look_window
+            kit.section(mut v, look, "look_sec", "Look", "Switch theme live")
+            v.row("looks", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                let card_w = if (s.width > 80.0) { (s.width - 48.0) / 3.0 } else { 104.0 }
+                let cur = theme_of(s.prefs.theme)
+                kit.look_window(mut v, kit.Look.of(.Signal, 20.0), "sig", "Signal", cur == .Signal, "Signal theme", card_w, 64.0, .PickTheme { theme: .Signal })
+                kit.look_window(mut v, kit.Look.of(.Land, 20.0), "lnd", "Land", cur == .Land, "Land theme", card_w, 64.0, .PickTheme { theme: .Land })
+                kit.look_window(mut v, kit.Look.of(.Glass, 20.0), "gls", "Glass", cur == .Glass, "Glass theme", card_w, 64.0, .PickTheme { theme: .Glass })
+            }
+
+            // Trackpad & Haptics settings
+            kit.section(mut v, look, "prefs_sec", "Trackpad & Haptics", "")
+            kit.panel(mut v, look, "prefs_card") { mut v =>
+                v.col("prefs", ui.Box { w: .Fill, h: .Hug, gap: 4.0, pad: ui.Insets.all(12.0) }) { mut v =>
+                    let sens_str = "${(std.f64.round(s.prefs.sensitivity * 10.0) / 10.0)}"
+                    kit.stepper(
+                        mut v, look, "sens",
+                        kit.StepperWords { label: "Sensitivity", value: sens_str, less: "Slower", more: "Faster" },
+                        .SensDelta { delta: -0.1 }, .SensDelta { delta: 0.1 }
+                    )
+                    kit.divider(mut v, look, "d1")
+                    kit.switch_row(
+                        mut v, look, "nat_scroll",
+                        kit.Setting { label: "Natural Scroll", help: "Reverse 2-finger scroll direction" },
+                        s.prefs.natural_scroll,
+                        { on => Msg.ToggleNaturalScroll { on } }
+                    )
+                    kit.divider(mut v, look, "d2")
+                    kit.switch_row(
+                        mut v, look, "haptics",
+                        kit.Setting { label: "Haptics", help: "Subtle vibration on taps and holds" },
+                        s.prefs.haptics,
+                        { on => Msg.ToggleHaptics { on } }
+                    )
+                }
+            }
+        }
+    }
+}

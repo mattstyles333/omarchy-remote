@@ -1,0 +1,81 @@
+/// Screen 3: Hyprland workspaces, open windows, and quick-action macros.
+namespace remote_ui
+
+pub fn draw_hypr(s: RemoteState, mut v: ui.View<Msg>) {
+    let look = s.look
+    let host = s.host
+
+    v.scroll("hypr_scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("hypr", ui.Box { w: .Fill, h: .Hug, gap: 12.0, pad: ui.Insets { left: 16.0, top: 8.0, right: 16.0, bottom: 20.0 } }) { mut v =>
+            // Workspaces section
+            kit.section(mut v, look, "ws_sec", "Workspaces", "Active workspace ${host.active_ws}")
+            kit.panel(mut v, look, "ws_card") { mut v =>
+                v.col("ws_body", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
+                    v.row("ws_pills", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                        if (host.workspaces.len() > 0) {
+                            let limit = std.num.min<u64>(host.workspaces.len(), 6u64)
+                            for i in 0..limit {
+                                let ws = host.workspaces[i]
+                                let active = ws.active || ws.id == host.active_ws
+                                let label = if (ws.name != "") { ws.name.clone() } else { "${ws.id}" }
+                                kit.chip(mut v, look, "ws_${ws.id}", label, active, .WsSwitch { ws: ws.id })
+                            }
+                        } else {
+                            for id in 1..=6i32 {
+                                kit.chip(mut v, look, "ws_${id}", "${id}", id == host.active_ws, .WsSwitch { ws: id })
+                            }
+                        }
+                    }
+                    v.row("ws_nav", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                        kit.button(mut v, look, "prev_ws", "Prev WS", .Quiet, .WsDelta { delta: -1 })
+                        kit.button(mut v, look, "next_ws", "Next WS", .Quiet, .WsDelta { delta: 1 })
+                    }
+                }
+            }
+
+            // Open Windows section
+            kit.section(mut v, look, "win_sec", "Open Windows", "${host.windows.len()} windows")
+            if (host.windows.len() == 0) {
+                kit.empty(mut v, look, "no_wins", "No windows reported", "Connect to PC to list open Hyprland windows.")
+            } else {
+                v.col("win_list", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                    for i in 0..host.windows.len() {
+                        let w = host.windows[i]
+                        kit.panel(mut v, look, "win_${i}") { mut v =>
+                            v.col("win_body", ui.Box { w: .Fill, h: .Hug, gap: 6.0, pad: ui.Insets.all(12.0) }) { mut v =>
+                                let title = if (w.title != "") { w.title.clone() } else { w.class_name.clone() }
+                                let meta = "WS ${w.ws} · ${w.class_name}"
+                                v.row("win_head", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                                    kit.text(mut v, look, "meta", .Meta, meta, if (w.focused) { .Accent } else { .Soft })
+                                    if (w.floating) {
+                                        kit.text_end(mut v, look, "flt", .Meta, "float", .Soft)
+                                    }
+                                }
+                                kit.text(mut v, look, "title", .Body, title, .Ink)
+                                v.row("win_acts", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                                    kit.button(mut v, look, "focus", "Focus", if (w.focused) { .Filled } else { .Quiet }, .WinFocus { addr: w.addr.clone() })
+                                    kit.button(mut v, look, "float", "Float", .Quiet, .WinFloat)
+                                    kit.button(mut v, look, "full", "Full", .Quiet, .WinFullscreen)
+                                    kit.button(mut v, look, "close", "Close", .Quiet, .WinClose { addr: w.addr.clone() })
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Quick Actions / Macros section
+            kit.section(mut v, look, "macro_sec", "Quick Actions", "Configured in macros.json")
+            if (host.macros.len() == 0) {
+                kit.empty(mut v, look, "no_macros", "No macros configured", "Add actions to ~/.config/omarchy-remote/macros.json.")
+            } else {
+                v.col("macros", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                    for i in 0..host.macros.len() {
+                        let m = host.macros[i]
+                        kit.button(mut v, look, "m_${m.id}", m.label, .Quiet, .RunMacro { id: m.id.clone() })
+                    }
+                }
+            }
+        }
+    }
+}

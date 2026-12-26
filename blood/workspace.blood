@@ -1,4 +1,4 @@
 Workspace {
-    members: ["proto", "kit"]
+    members: ["proto", "kit", "phone"]
     toolchain: "0.0.23"
 }
