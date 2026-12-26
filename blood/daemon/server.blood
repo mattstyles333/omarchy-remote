@@ -95,6 +95,7 @@ pub struct Server {
     pub pub_conns: Vec<Conn>
     pub adm_conns: Vec<Conn>
     pub last_broadcast: i64
+    pub last_tunnel_refresh: i64
 }
 
 priv fn bind_loopback(port: u16) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
@@ -126,11 +127,12 @@ pub fn Server.bind(pub_port: u16, adm_port: u16) -> Server needs { std.sys.Net }
         pub_conns: []
         adm_conns: []
         last_broadcast: 0
+        last_tunnel_refresh: 0
     }
 }
 
 pub fn Server.close(move s: Server) needs { std.sys.Net } {
-    let Server { pub_listener, adm_listener, pub_port: _, adm_port: _, pub_conns, adm_conns, last_broadcast: _ } = s
+    let Server { pub_listener, adm_listener, pub_port: _, adm_port: _, pub_conns, adm_conns, last_broadcast: _, last_tunnel_refresh: _ } = s
     pub_conns.drain_with { move c => std.sys.Net.close_quiet(move c.fd) }
     adm_conns.drain_with { move c => std.sys.Net.close_quiet(move c.fd) }
     std.sys.Net.close_quiet(move pub_listener)
@@ -834,6 +836,10 @@ pub fn Server.poll_once(
 
     // Periodic / mutation state broadcast to connected WS clients
     let now = c_now_unix()
+    if tunnel.state == "starting" && (now - s.last_tunnel_refresh) >= 5 {
+        tunnel.refresh()
+        s.last_tunnel_refresh = now
+    }
     if count_connected(s.pub_conns) > 0 && (any_mutated || (now - s.last_broadcast) >= 2) {
         let st = ctrl.get_state(tunnel.best_url())
         broadcast_state(mut s.pub_conns, st)

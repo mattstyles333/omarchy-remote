@@ -24,9 +24,10 @@ Column {
       width: root.width
       text: root.svc ? root.svc.summary : "Daemon stopped"
       textFormat: Text.PlainText
+      font.family: Commons.Style.font.family
       font.pixelSize: Commons.Style.space(14)
       font.bold: true
-      color: root.svc?.running ? palette.text : palette.placeholderText
+      color: root.svc?.running ? Commons.Color.foreground : Commons.Color.muted
       wrapMode: Text.WordWrap
     }
     Text {
@@ -34,23 +35,26 @@ Column {
       width: root.width
       text: root.svc?.lastError ?? ""
       textFormat: Text.PlainText
+      font.family: Commons.Style.font.family
       font.pixelSize: Commons.Style.space(12)
-      color: palette.placeholderText
+      color: Commons.Color.muted
       wrapMode: Text.WordWrap
     }
     Text {
       width: root.width
       text: "Input (/dev/uinput): " + (root.svc?.uinputReady ? "ready" : "fallback (ydotool/wtype)")
       textFormat: Text.PlainText
+      font.family: Commons.Style.font.family
       font.pixelSize: Commons.Style.space(12)
-      color: palette.placeholderText
+      color: Commons.Color.muted
     }
     Text {
       width: root.width
       text: "Connected phones: " + String(root.svc?.connectedCount ?? 0)
       textFormat: Text.PlainText
+      font.family: Commons.Style.font.family
       font.pixelSize: Commons.Style.space(12)
-      color: palette.text
+      color: Commons.Color.foreground
     }
   }
 
@@ -62,16 +66,18 @@ Column {
       width: root.width
       text: Model.tunnelLabel(root.svc?.tunnelState ?? "down")
       textFormat: Text.PlainText
+      font.family: Commons.Style.font.family
       font.pixelSize: Commons.Style.space(13)
-      color: palette.text
+      color: Commons.Color.foreground
     }
     Text {
       visible: !!(root.svc?.tunnelUrl)
       width: root.width
       text: root.svc?.tunnelUrl ?? ""
       textFormat: Text.PlainText
+      font.family: Commons.Style.font.family
       font.pixelSize: Commons.Style.space(12)
-      color: palette.placeholderText
+      color: Commons.Color.muted
       wrapMode: Text.WrapAnywhere
     }
     Text {
@@ -79,8 +85,9 @@ Column {
       width: root.width
       text: "Install with: yay -S opentunnel-bin"
       textFormat: Text.PlainText
+      font.family: Commons.Style.font.family
       font.pixelSize: Commons.Style.space(12)
-      color: palette.placeholderText
+      color: Commons.Color.muted
       wrapMode: Text.WordWrap
     }
     Row {

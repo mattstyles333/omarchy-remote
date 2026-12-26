@@ -8,6 +8,7 @@ pub struct TunnelState {
     pub lan_url: str
     pub port: u16
     pub route: str
+    pub route_name: str
 }
 
 pub fn detect_lan_url(port: u16) -> str needs { OrC } {
@@ -49,6 +50,37 @@ priv fn extract_https_url(text: str) -> str {
     ""
 }
 
+priv fn extract_route_name(url: str) -> str {
+    let prefix = "https://"
+    if !url.starts_with(prefix) {
+        return ""
+    }
+    let host = url[prefix.len()..url.len()]
+    let dot = host.find(".") catch {
+        NotFound => return "",
+    }
+    if dot == 0 {
+        return ""
+    }
+    host[0..dot].clone()
+}
+
+priv fn extract_url_for_port(text: str, port: u16) -> str {
+    let needle_loop = "127.0.0.1:$port"
+    let needle_port = ":$port"
+    let lines = text.lines()
+    for i in 0..lines.len() {
+        let line = lines[i]
+        if line.contains(needle_loop) || line.contains(needle_port) {
+            let u = extract_https_url(line)
+            if !u.is_empty() {
+                return u
+            }
+        }
+    }
+    ""
+}
+
 pub fn TunnelState.init(port: u16, route: str) -> TunnelState needs { OrC } {
     let lan = detect_lan_url(port)
     let state = if has_opentunnel() { "down" } else { "missing" }
@@ -58,6 +90,7 @@ pub fn TunnelState.init(port: u16, route: str) -> TunnelState needs { OrC } {
         lan_url: lan
         port: port
         route: route.clone()
+        route_name: ""
     }
 }
 
@@ -65,13 +98,18 @@ pub fn TunnelState.refresh(mut t: TunnelState) needs { OrC } {
     if !has_opentunnel() {
         t.state = "missing"
         t.url = ""
+        t.route_name = ""
         return
     }
     let (rc, out) = c_run_cmd("opentunnel route list 2>/dev/null || opentunnel status 2>/dev/null", 4096)
     if rc == 0 {
-        let u = extract_https_url(out)
+        let u = extract_url_for_port(out, t.port)
         if !u.is_empty() {
             t.url = u
+            let rn = extract_route_name(t.url)
+            if !rn.is_empty() {
+                t.route_name = rn
+            }
             t.state = "up"
             return
         }
@@ -79,25 +117,67 @@ pub fn TunnelState.refresh(mut t: TunnelState) needs { OrC } {
     if t.state == "up" {
         t.state = "down"
         t.url = ""
+        t.route_name = ""
     }
+}
+
+priv fn is_safe_route_name(s: str) -> bool {
+    if s.is_empty() {
+        return false
+    }
+    if s == "@" {
+        return true
+    }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let ok = (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_' || b == '-'
+        if !ok {
+            return false
+        }
+    }
+    true
 }
 
 pub fn TunnelState.start(mut t: TunnelState) needs { OrC } {
     if !has_opentunnel() {
         t.state = "missing"
         t.url = ""
+        t.route_name = ""
         return
     }
     t.state = "starting"
-    let cmd = if !t.route.is_empty() {
-        "opentunnel route add 127.0.0.1:${t.port} --name ${t.route} 2>&1 || opentunnel route list 2>&1"
+    // Reuse an existing OpenTunnel route targeting our port before creating a new one.
+    let (lrc, lout) = c_run_cmd("opentunnel route list 2>/dev/null", 4096)
+    if lrc == 0 {
+        let existing = extract_url_for_port(lout, t.port)
+        if !existing.is_empty() {
+            t.url = existing
+            let rn = extract_route_name(t.url)
+            if !rn.is_empty() {
+                t.route_name = rn
+            }
+            t.state = "up"
+            return
+        }
+    }
+    let prefix = if c_run_cmd_quiet("command -v timeout >/dev/null 2>&1") == 0 {
+        "timeout 25 "
     } else {
-        "opentunnel route add 127.0.0.1:${t.port} 2>&1 || opentunnel route list 2>&1"
+        ""
+    }
+    let cmd = if is_safe_route_name(t.route) {
+        "${prefix}opentunnel route add 127.0.0.1:${t.port} --name ${t.route} 2>&1 || opentunnel route list 2>&1"
+    } else {
+        "${prefix}opentunnel route add 127.0.0.1:${t.port} 2>&1 || opentunnel route list 2>&1"
     }
     let (_rc, out) = c_run_cmd(cmd, 4096)
     let u = extract_https_url(out)
     if !u.is_empty() {
         t.url = u
+        let rn = extract_route_name(t.url)
+        if !rn.is_empty() {
+            t.route_name = rn
+        }
         t.state = "up"
     } else {
         t.refresh()
@@ -109,9 +189,24 @@ pub fn TunnelState.start(mut t: TunnelState) needs { OrC } {
 
 pub fn TunnelState.stop(mut t: TunnelState) needs { OrC } {
     if has_opentunnel() {
-        let _ = c_run_cmd_quiet("opentunnel route remove 127.0.0.1:${t.port} >/dev/null 2>&1 || true")
+        let name = t.route_name.clone()
+        if name.is_empty() {
+            let (lrc, lout) = c_run_cmd("opentunnel route list 2>/dev/null", 4096)
+            if lrc == 0 {
+                let existing = extract_url_for_port(lout, t.port)
+                if !existing.is_empty() {
+                    name = extract_route_name(existing)
+                }
+            }
+        }
+        if is_safe_route_name(name) {
+            let _ = c_run_cmd_quiet("opentunnel route remove $name >/dev/null 2>&1 || true")
+        } else {
+            let _ = c_run_cmd_quiet("opentunnel route remove 127.0.0.1:${t.port} >/dev/null 2>&1 || true")
+        }
     }
     t.url = ""
+    t.route_name = ""
     t.state = if has_opentunnel() { "down" } else { "missing" }
 }
 

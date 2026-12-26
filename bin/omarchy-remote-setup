@@ -7,11 +7,25 @@ STATE_DIR="${HOME}/.local/state/omarchy-remote"
 CONFIG_DIR="${HOME}/.config/omarchy-remote"
 SYSTEMD_DIR="${HOME}/.config/systemd/user"
 DAEMON_BIN="${BIN_DIR}/omarchy-remoted"
+PREBUILT_BIN="${REPO_DIR}/bin/omarchy-remoted-linux-x86_64"
+BUILD_BIN="${REPO_DIR}/build/omarchy-remoted"
 UNIT_FILE="${SYSTEMD_DIR}/omarchy-remoted.service"
+FORCE_BUILD=0
 
-mkdir -p -m 755 "${BIN_DIR}" "${SYSTEMD_DIR}"
-mkdir -p -m 700 "${STATE_DIR}"
-mkdir -p -m 700 "${CONFIG_DIR}"
+for arg in "$@"; do
+  case "${arg}" in
+    --build) FORCE_BUILD=1 ;;
+    -h|--help)
+      echo "Usage: omarchy-remote-setup [--build]"
+      echo "  --build   Build omarchy-remoted from source with tools/blood.sh"
+      exit 0
+      ;;
+  esac
+done
+
+mkdir -p "${BIN_DIR}" "${SYSTEMD_DIR}"
+mkdir -p "${STATE_DIR}" && chmod 700 "${STATE_DIR}"
+mkdir -p "${CONFIG_DIR}" && chmod 700 "${CONFIG_DIR}"
 
 echo "==> Checking runtime dependencies"
 for cmd in opentunnel hyprctl wpctl playerctl brightnessctl wl-copy hyprlock; do
@@ -26,38 +40,77 @@ for cmd in opentunnel hyprctl wpctl playerctl brightnessctl wl-copy hyprlock; do
   fi
 done
 
-if [[ -f "${REPO_DIR}/build/omarchy-remoted" ]]; then
-  echo "==> Installing prebuilt omarchy-remoted to ${DAEMON_BIN}"
-  install -m 755 "${REPO_DIR}/build/omarchy-remoted" "${DAEMON_BIN}"
+ARCH="$(uname -m)"
+if [[ "${FORCE_BUILD}" -eq 0 && -f "${BUILD_BIN}" && ( ! -f "${PREBUILT_BIN}" || "${BUILD_BIN}" -nt "${PREBUILT_BIN}" ) ]]; then
+  echo "==> Installing built omarchy-remoted to ${DAEMON_BIN}"
+  install -m 755 "${BUILD_BIN}" "${DAEMON_BIN}"
+elif [[ "${FORCE_BUILD}" -eq 0 && "${ARCH}" == "x86_64" && -f "${PREBUILT_BIN}" ]]; then
+  echo "==> Installing prebuilt omarchy-remoted-linux-x86_64 to ${DAEMON_BIN}"
+  install -m 755 "${PREBUILT_BIN}" "${DAEMON_BIN}"
 elif [[ -x "${REPO_DIR}/tools/blood.sh" && -f "${REPO_DIR}/blood/workspace.blood" ]]; then
+  if [[ -z "${BLOOD:-}" ]] && ! command -v blood >/dev/null 2>&1 && [[ ! -x /home/postgres/.local/opt/blood-0.0.23/blood ]]; then
+    echo "error: blood compiler not found for building on ${ARCH}; install blood or use an x86_64 prebuilt binary" >&2
+    exit 1
+  fi
   echo "==> Building omarchy-remoted via tools/blood.sh"
   mkdir -p "${REPO_DIR}/build"
-  (cd "${REPO_DIR}/blood" && "${REPO_DIR}/tools/blood.sh" build remote_daemon.main -o "${REPO_DIR}/build/omarchy-remoted")
-  install -m 755 "${REPO_DIR}/build/omarchy-remoted" "${DAEMON_BIN}"
+  (cd "${REPO_DIR}/blood" && "${REPO_DIR}/tools/blood.sh" build remote_daemon.main -o "${BUILD_BIN}")
+  install -m 755 "${BUILD_BIN}" "${DAEMON_BIN}"
 else
-  echo "==> Skipping daemon build (no build/omarchy-remoted or tools/blood.sh found yet)"
+  echo "error: no prebuilt daemon binary or blood build setup found" >&2
+  exit 1
 fi
 
 echo "==> Writing systemd user unit: ${UNIT_FILE}"
-cat > "${UNIT_FILE}" <<EOF
+cat > "${UNIT_FILE}" <<'EOF'
 [Unit]
 Description=Omarchy Remote daemon
+PartOf=graphical-session.target
 After=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=${DAEMON_BIN}
+Environment="PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
+ExecStart=%h/.local/bin/omarchy-remoted
 Restart=on-failure
 RestartSec=3
 
 [Install]
-WantedBy=default.target
+WantedBy=graphical-session.target
 EOF
 
 if command -v systemctl >/dev/null 2>&1; then
+  systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS PATH 2>/dev/null || true
   systemctl --user daemon-reload || true
-  echo "  Enable with: systemctl --user enable --now omarchy-remoted.service"
+  echo "==> Enabling and starting omarchy-remoted.service"
+  systemctl --user enable --now omarchy-remoted.service
+  systemctl --user restart omarchy-remoted.service
+  if command -v curl >/dev/null 2>&1; then
+    OK=0
+    for _ in 1 2 3 4 5 6; do
+      if curl -fsS http://127.0.0.1:17842/health >/dev/null 2>&1; then
+        OK=1
+        break
+      fi
+      sleep 0.5
+    done
+    if [[ "${OK}" -eq 1 ]]; then
+      echo "  [ok] daemon health: $(curl -fsS http://127.0.0.1:17842/health)"
+    else
+      echo "  [warn] daemon did not answer http://127.0.0.1:17842/health within 3s (check: systemctl --user status omarchy-remoted.service)"
+    fi
+  fi
+  if [[ -f "${STATE_DIR}/control.token" ]]; then
+    echo "  [ok] control token present: ${STATE_DIR}/control.token"
+  else
+    echo "  [warn] control token missing: ${STATE_DIR}/control.token"
+  fi
 fi
+
+echo ""
+echo "==> Omarchy plugin"
+echo "  Enable: omarchy plugin enable mattstyles333.remote"
+echo "  Update: omarchy plugin update mattstyles333.remote"
 
 echo ""
 echo "==> Optional: non-root /dev/uinput access for smooth mouse/keyboard"
