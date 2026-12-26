@@ -11,13 +11,17 @@ PREBUILT_BIN="${REPO_DIR}/bin/omarchy-remoted-linux-x86_64"
 BUILD_BIN="${REPO_DIR}/build/omarchy-remoted"
 UNIT_FILE="${SYSTEMD_DIR}/omarchy-remoted.service"
 FORCE_BUILD=0
+FORCE_DOWNLOAD=0
+RELEASE_URL="https://github.com/mattstyles333/omarchy-remote/releases/latest/download/omarchy-remoted-linux-x86_64"
 
 for arg in "$@"; do
   case "${arg}" in
     --build) FORCE_BUILD=1 ;;
+    --download) FORCE_DOWNLOAD=1 ;;
     -h|--help)
-      echo "Usage: omarchy-remote-setup [--build]"
-      echo "  --build   Build omarchy-remoted from source with tools/blood.sh"
+      echo "Usage: omarchy-remote-setup [--build | --download]"
+      echo "  --build     Build omarchy-remoted from source with tools/blood.sh"
+      echo "  --download  Download the latest GitHub Release binary instead of using a bundled copy"
       exit 0
       ;;
   esac
@@ -41,23 +45,40 @@ for cmd in opentunnel hyprctl wpctl playerctl brightnessctl wl-copy hyprlock; do
 done
 
 ARCH="$(uname -m)"
-if [[ "${FORCE_BUILD}" -eq 0 && -f "${BUILD_BIN}" && ( ! -f "${PREBUILT_BIN}" || "${BUILD_BIN}" -nt "${PREBUILT_BIN}" ) ]]; then
-  echo "==> Installing built omarchy-remoted to ${DAEMON_BIN}"
-  install -m 755 "${BUILD_BIN}" "${DAEMON_BIN}"
-elif [[ "${FORCE_BUILD}" -eq 0 && "${ARCH}" == "x86_64" && -f "${PREBUILT_BIN}" ]]; then
-  echo "==> Installing prebuilt omarchy-remoted-linux-x86_64 to ${DAEMON_BIN}"
-  install -m 755 "${PREBUILT_BIN}" "${DAEMON_BIN}"
-elif [[ -x "${REPO_DIR}/tools/blood.sh" && -f "${REPO_DIR}/blood/workspace.blood" ]]; then
-  if [[ -z "${BLOOD:-}" ]] && ! command -v blood >/dev/null 2>&1 && [[ ! -x "${HOME}/.local/opt/blood-0.0.23/blood" ]]; then
-    echo "error: blood compiler not found for building on ${ARCH}; install blood or use an x86_64 prebuilt binary" >&2
+if [[ "${FORCE_BUILD}" -eq 1 ]]; then
+  if [[ -x "${REPO_DIR}/tools/blood.sh" && -f "${REPO_DIR}/blood/workspace.blood" ]]; then
+    if [[ -z "${BLOOD:-}" ]] && ! command -v blood >/dev/null 2>&1 && [[ ! -x "${HOME}/.local/opt/blood-0.0.23/blood" ]]; then
+      echo "error: blood compiler not found for building on ${ARCH}; install blood or use an x86_64 prebuilt binary" >&2
+      exit 1
+    fi
+    echo "==> Building omarchy-remoted via tools/blood.sh"
+    mkdir -p "${REPO_DIR}/build"
+    (cd "${REPO_DIR}/blood" && "${REPO_DIR}/tools/blood.sh" build remote_daemon.main -o "${BUILD_BIN}")
+    install -m 755 "${BUILD_BIN}" "${DAEMON_BIN}"
+  else
+    echo "error: blood build setup not found" >&2
     exit 1
   fi
-  echo "==> Building omarchy-remoted via tools/blood.sh"
-  mkdir -p "${REPO_DIR}/build"
-  (cd "${REPO_DIR}/blood" && "${REPO_DIR}/tools/blood.sh" build remote_daemon.main -o "${BUILD_BIN}")
+elif [[ "${FORCE_DOWNLOAD}" -eq 0 && -f "${BUILD_BIN}" && ( ! -f "${PREBUILT_BIN}" || "${BUILD_BIN}" -nt "${PREBUILT_BIN}" ) ]]; then
+  echo "==> Installing built omarchy-remoted to ${DAEMON_BIN}"
   install -m 755 "${BUILD_BIN}" "${DAEMON_BIN}"
+elif [[ "${FORCE_DOWNLOAD}" -eq 0 && "${ARCH}" == "x86_64" && -f "${PREBUILT_BIN}" ]]; then
+  echo "==> Installing prebuilt omarchy-remoted-linux-x86_64 to ${DAEMON_BIN}"
+  install -m 755 "${PREBUILT_BIN}" "${DAEMON_BIN}"
+elif [[ "${ARCH}" == "x86_64" ]]; then
+  if ! command -v curl >/dev/null 2>&1; then
+    echo "error: curl not found for downloading ${RELEASE_URL}" >&2
+    exit 1
+  fi
+  echo "==> Downloading omarchy-remoted-linux-x86_64 from latest GitHub Release"
+  tmp_bin="$(mktemp)"
+  trap 'rm -f "${tmp_bin}"' EXIT
+  curl -fsSL -o "${tmp_bin}" "${RELEASE_URL}"
+  install -m 755 "${tmp_bin}" "${DAEMON_BIN}"
+  rm -f "${tmp_bin}"
+  trap - EXIT
 else
-  echo "error: no prebuilt daemon binary or blood build setup found" >&2
+  echo "error: no prebuilt daemon binary available for ${ARCH} (pass --build to compile with Blood)" >&2
   exit 1
 fi
 
