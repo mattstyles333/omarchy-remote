@@ -24,8 +24,9 @@ Column {
     width: root.width
     text: "No paired devices yet."
     textFormat: Text.PlainText
+    font.family: Commons.Style.font.family
     font.pixelSize: Commons.Style.space(13)
-    color: palette.placeholderText
+    color: Commons.Color.muted
   }
 
   Repeater {
@@ -51,8 +52,9 @@ Column {
           width: parent.width
           text: String(deviceRow.modelData.name || "Phone")
           textFormat: Text.PlainText
+          font.family: Commons.Style.font.family
           font.pixelSize: Commons.Style.space(13)
-          color: palette.text
+          color: Commons.Color.foreground
           elide: Text.ElideRight
         }
         Text {
@@ -61,8 +63,9 @@ Column {
             ? "Online"
             : ("Last seen " + Model.age(deviceRow.modelData.last_seen_at, Date.now()))
           textFormat: Text.PlainText
+          font.family: Commons.Style.font.family
           font.pixelSize: Commons.Style.space(11)
-          color: palette.placeholderText
+          color: Commons.Color.muted
         }
       }
 

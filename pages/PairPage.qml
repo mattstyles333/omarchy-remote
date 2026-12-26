@@ -45,8 +45,9 @@ Column {
     width: root.width
     text: "opentunnel is missing. Install with:\nyay -S opentunnel-bin"
     textFormat: Text.PlainText
+    font.family: Commons.Style.font.family
     font.pixelSize: Commons.Style.space(12)
-    color: palette.text
+    color: Commons.Color.foreground
     wrapMode: Text.WordWrap
   }
 
@@ -68,7 +69,7 @@ Column {
         ctx.fillRect(0, 0, width, height)
         const qr = root.qrMatrix
         if (!qr || !qr.modules || !qr.size) return
-        const quiet = 2
+        const quiet = 4
         const total = qr.size + quiet * 2
         const cell = Math.floor(Math.min(width, height) / total)
         if (cell <= 0) return
@@ -95,8 +96,9 @@ Column {
       ? "Generate a single-use QR code to pair your phone."
       : "Start omarchy-remoted to pair a phone."
     textFormat: Text.PlainText
+    font.family: Commons.Style.font.family
     font.pixelSize: Commons.Style.space(13)
-    color: palette.placeholderText
+    color: Commons.Color.muted
     wrapMode: Text.WordWrap
   }
 
@@ -109,24 +111,27 @@ Column {
       width: root.width
       text: "Expires in " + Model.formatCountdown(root.svc?.pairCountdown ?? 0)
       textFormat: Text.PlainText
+      font.family: Commons.Style.font.family
       font.pixelSize: Commons.Style.space(12)
-      color: palette.placeholderText
+      color: Commons.Color.muted
     }
     Text {
       width: root.width
       text: "Code: " + root.pairCode
       textFormat: Text.PlainText
+      font.family: Commons.Style.font.family
       font.pixelSize: Commons.Style.space(13)
       font.bold: true
-      color: palette.text
+      color: Commons.Color.foreground
     }
     Text {
       visible: !!(root.svc?.tunnelUrl || root.svc?.lanUrl)
       width: root.width
       text: "URL: " + (root.svc?.tunnelUrl || root.svc?.lanUrl || "")
       textFormat: Text.PlainText
+      font.family: Commons.Style.font.family
       font.pixelSize: Commons.Style.space(12)
-      color: palette.placeholderText
+      color: Commons.Color.muted
       wrapMode: Text.WrapAnywhere
     }
   }

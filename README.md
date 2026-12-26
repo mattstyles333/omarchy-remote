@@ -22,17 +22,20 @@ Control your Omarchy PC from your Android phone over OpenTunnel with QR pairing.
 ### 1. Omarchy Plugin
 ```sh
 omarchy plugin add <git-url> --enable
+# Later updates:
+omarchy plugin update mattstyles333.remote
 ```
 
 ### 2. Daemon (`omarchy-remoted`) & OpenTunnel
-Build and install the daemon to `~/.local/bin/omarchy-remoted`:
+Install the bundled prebuilt `bin/omarchy-remoted-linux-x86_64` to `~/.local/bin/omarchy-remoted`, configure and start `omarchy-remoted.service`, and verify `/health` (no Blood compiler required on x86_64 Linux):
 ```sh
-cd blood
-../tools/blood.sh pkg fetch
-../tools/blood.sh build remote_daemon.main -o ../build/omarchy-remoted
-../bin/omarchy-remote-setup
+./bin/omarchy-remote-setup
 ```
-Install [OpenTunnel](https://github.com/anomalyco/opentunnel) if you want remote HTTPS access outside your LAN. Pair your phone from the Omarchy Remote bar panel by scanning the displayed QR code (`omarchy-remote://pair?u=...&c=...&n=...`).
+To build from source instead (requires Blood `0.0.23` and clang):
+```sh
+./bin/omarchy-remote-setup --build
+```
+Install [OpenTunnel](https://github.com/anomalyco/opentunnel) (`yay -S opentunnel-bin`) if you want remote HTTPS access outside your LAN. Pair your phone from the Omarchy Remote bar panel by scanning the displayed QR code (`omarchy-remote://pair?u=...&c=...&n=...`).
 
 ### 3. Android APK
 ```sh

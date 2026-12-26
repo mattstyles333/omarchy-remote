@@ -93,9 +93,12 @@ Item {
 
   Process {
     id: launchProc
-    command: ["sh", "-c", "test -x \"$1\" && nohup \"$1\" >/dev/null 2>&1 &", "--", root.daemonBin]
+    command: ["test", "-x", root.daemonBin]
     running: false
-    onExited: {
+    onExited: (exitCode) => {
+      if (exitCode === 0) {
+        Quickshell.execDetached([root.daemonBin])
+      }
       tokenFile.reload()
       Qt.callLater(root.refresh)
     }

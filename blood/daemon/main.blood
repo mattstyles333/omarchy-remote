@@ -91,9 +91,6 @@ pub fn main() -> u8 {
         let host = c_hostname()
         let auth = AuthState.load()
         let tunnel = TunnelState.init(pub_port, cfg.tunnel_route)
-        if use_tunnel {
-            tunnel.start()
-        }
         let ctrl = ControlState.init(host)
 
         let srv = Server.bind(pub_port, adm_port) catch {
@@ -102,6 +99,10 @@ pub fn main() -> u8 {
                 ctrl.close()
                 return 1
             },
+        }
+
+        if use_tunnel {
+            tunnel.start()
         }
 
         while true {

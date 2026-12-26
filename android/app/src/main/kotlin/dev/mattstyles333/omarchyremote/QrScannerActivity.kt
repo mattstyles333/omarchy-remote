@@ -195,16 +195,26 @@ class QrScannerActivity : Activity() {
                     val yPlane = image.planes[0]
                     val buffer = yPlane.buffer
                     val rowStride = yPlane.rowStride
-                    val data = ByteArray(buffer.remaining())
-                    buffer.get(data)
+                    val width = image.width
+                    val height = image.height
+                    val data = ByteArray(width * height)
+                    val rowBuf = ByteArray(rowStride)
+                    for (y in 0 until height) {
+                        val remaining = buffer.remaining()
+                        if (remaining <= 0) break
+                        val toRead = minOf(rowStride, remaining)
+                        buffer.get(rowBuf, 0, toRead)
+                        val toCopy = minOf(width, toRead)
+                        System.arraycopy(rowBuf, 0, data, y * width, toCopy)
+                    }
                     val source = PlanarYUVLuminanceSource(
                         data,
-                        rowStride,
-                        image.height,
+                        width,
+                        height,
                         0,
                         0,
-                        image.width,
-                        image.height,
+                        width,
+                        height,
                         false,
                     )
                     val bitmap = BinaryBitmap(HybridBinarizer(source))
