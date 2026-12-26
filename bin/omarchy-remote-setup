@@ -87,7 +87,7 @@ for (let r = 0; r < total; r += 2) {
     else if (bot) line += "▄";
     else line += " ";
   }
-  console.log(line);
+  console.log("\x1b[30;47m" + line + "\x1b[0m");
 }
 NODE
   fi
