@@ -25,47 +25,62 @@ ModuleList {
 
     Repeater {
       model: root.devices
-      delegate: Row {
-        id: deviceRow
+      delegate: Column {
+        id: deviceEntry
         required property var modelData
+        required property int index
         width: root.width
-        spacing: root.gaps.controlGap
+        spacing: root.gaps.rowGap
 
-        Rectangle {
-          width: Commons.Style.space(8)
-          height: width
-          radius: width / 2
-          anchors.verticalCenter: parent.verticalCenter
-          color: deviceRow.modelData.connected ? "#22c55e" : Commons.Color.muted
+        Ui.PanelSeparator {
+          visible: deviceEntry.index > 0
+          width: root.width
         }
 
-        Column {
-          width: root.width - Commons.Style.space(8) - revokeBtn.width - parent.spacing * 2
-          anchors.verticalCenter: parent.verticalCenter
-          spacing: Commons.Style.space(2)
+        Row {
+          id: deviceRow
+          width: root.width
+          spacing: root.gaps.controlGap
 
-          Label {
-            width: parent.width
-            strong: true
-            text: String(deviceRow.modelData.name || "Phone")
-            elide: Text.ElideRight
+          Rectangle {
+            width: Commons.Style.space(8)
+            height: width
+            radius: width / 2
+            anchors.verticalCenter: parent.verticalCenter
+            color: deviceEntry.modelData.connected
+              ? "#22c55e"
+              : Qt.darker(Commons.Color.foreground, 1.5)
           }
 
-          Label {
-            width: parent.width
-            caption: true
-            text: deviceRow.modelData.connected
-              ? "Online"
-              : ("Last seen " + Model.age(deviceRow.modelData.last_seen_at, Date.now()))
-          }
-        }
+          Column {
+            width: root.width - Commons.Style.space(8) - revokeBtn.width - parent.spacing * 2
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Commons.Style.space(2)
 
-        Ui.Button {
-          id: revokeBtn
-          text: "Revoke"
-          anchors.verticalCenter: parent.verticalCenter
-          enabled: !root.svc?.busy
-          onClicked: root.svc?.revokeDevice(deviceRow.modelData.id)
+            Label {
+              width: parent.width
+              strong: true
+              text: String(deviceEntry.modelData.name || "Phone")
+              elide: Text.ElideRight
+            }
+
+            Label {
+              width: parent.width
+              caption: true
+              text: deviceEntry.modelData.connected
+                ? "Online"
+                : ("Last seen " + Model.age(deviceEntry.modelData.last_seen_at, Date.now()))
+            }
+          }
+
+          Ui.Button {
+            id: revokeBtn
+            bordered: true
+            text: "Revoke"
+            anchors.verticalCenter: parent.verticalCenter
+            enabled: !root.svc?.busy
+            onClicked: root.svc?.revokeDevice(deviceEntry.modelData.id)
+          }
         }
       }
     }
