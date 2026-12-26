@@ -38,6 +38,26 @@ ModuleList {
     }
   }
 
+  readonly property color surfaceFill: Qt.rgba(
+    Commons.Color.foreground.r,
+    Commons.Color.foreground.g,
+    Commons.Color.foreground.b,
+    0.06
+  )
+  readonly property color surfaceBorder: Qt.rgba(
+    Commons.Color.foreground.r,
+    Commons.Color.foreground.g,
+    Commons.Color.foreground.b,
+    0.14
+  )
+  readonly property int cardRadius: Math.max(Commons.Style.cornerRadius, Commons.Style.space(6))
+  readonly property string errorText: {
+    if (qrError !== "") return "QR error: " + qrError
+    if (qrImage.status === Image.Error) return "Failed to render QR image"
+    if (svc?.lastError) return "Daemon error: " + String(svc.lastError)
+    return ""
+  }
+
   Column {
     width: root.width
     spacing: root.gaps.panelGap
@@ -51,25 +71,23 @@ ModuleList {
       text: "opentunnel is missing. Install with: yay -S opentunnel-bin"
     }
 
-    Label {
-      visible: root.qrError !== ""
+    Rectangle {
+      visible: root.errorText !== ""
       width: root.width
-      strong: true
-      text: "QR error: " + root.qrError
-    }
+      implicitHeight: pairErrLabel.implicitHeight + Commons.Style.space(14)
+      radius: root.cardRadius
+      color: Qt.rgba(Commons.Color.urgent.r, Commons.Color.urgent.g, Commons.Color.urgent.b, 0.1)
+      border.width: 1
+      border.color: Commons.Color.urgent
 
-    Label {
-      visible: Boolean(root.svc?.lastError)
-      width: root.width
-      strong: true
-      text: "Daemon error: " + String(root.svc?.lastError ?? "")
-    }
-
-    Label {
-      visible: qrImage.status === Image.Error
-      width: root.width
-      strong: true
-      text: "Failed to render QR image"
+      Label {
+        id: pairErrLabel
+        anchors.fill: parent
+        anchors.margins: Commons.Style.space(7)
+        urgent: true
+        strong: true
+        text: root.errorText
+      }
     }
 
     Rectangle {
@@ -107,31 +125,69 @@ ModuleList {
       width: root.width
       spacing: root.gaps.rowGap
 
-      Label {
+      Rectangle {
         width: root.width
-        caption: true
-        text: "Pair code"
-      }
+        implicitHeight: codeRow.implicitHeight + Commons.Style.space(16)
+        radius: root.cardRadius
+        color: root.surfaceFill
+        border.width: 1
+        border.color: root.surfaceBorder
 
-      Label {
-        width: root.width
-        title: true
-        mono: true
-        text: root.pairCode
+        Row {
+          id: codeRow
+          anchors.fill: parent
+          anchors.margins: Commons.Style.space(8)
+          spacing: root.gaps.controlGap
+
+          Label {
+            width: parent.width - countdownLabel.implicitWidth - parent.spacing
+            anchors.verticalCenter: parent.verticalCenter
+            title: true
+            mono: true
+            text: root.pairCode
+          }
+
+          Label {
+            id: countdownLabel
+            anchors.verticalCenter: parent.verticalCenter
+            caption: true
+            text: "Expires in " + Model.formatCountdown(root.svc?.pairCountdown ?? 0)
+          }
+        }
       }
 
       Row {
         spacing: root.gaps.controlGap
         Ui.Button {
+          bordered: true
+          selected: root.pairUri !== ""
           text: "Copy Link"
           enabled: root.pairUri !== ""
           onClicked: root.svc?.copyText(root.pairUri)
         }
         Ui.Button {
+          bordered: true
           text: "Copy Code"
           enabled: root.pairCode !== ""
           onClicked: root.svc?.copyText(root.pairCode)
         }
+        Ui.Button {
+          bordered: true
+          text: "New QR"
+          enabled: !!(root.svc?.running) && !root.svc?.busy
+          onClicked: root.svc?.startPair()
+        }
+        Ui.Button {
+          bordered: true
+          text: "Cancel"
+          enabled: !root.svc?.busy
+          onClicked: root.svc?.cancelPair()
+        }
+      }
+
+      Ui.PanelSeparator {
+        visible: !!(root.svc?.tunnelUrl || root.svc?.lanUrl)
+        width: root.width
       }
 
       Label {
@@ -148,27 +204,15 @@ ModuleList {
         wrapMode: Text.WrapAnywhere
         text: root.svc?.tunnelUrl || root.svc?.lanUrl || ""
       }
-
-      Label {
-        width: root.width
-        caption: true
-        text: "Expires in " + Model.formatCountdown(root.svc?.pairCountdown ?? 0)
-      }
     }
 
-    Row {
-      spacing: root.gaps.controlGap
-      Ui.Button {
-        text: root.activePair ? "New QR Code" : "Generate QR Code"
-        enabled: !!(root.svc?.running) && !root.svc?.busy
-        onClicked: root.svc?.startPair()
-      }
-      Ui.Button {
-        text: "Cancel"
-        visible: root.activePair !== null
-        enabled: !root.svc?.busy
-        onClicked: root.svc?.cancelPair()
-      }
+    Ui.Button {
+      visible: root.activePair === null
+      bordered: true
+      selected: !!(root.svc?.running)
+      text: "Generate QR Code"
+      enabled: !!(root.svc?.running) && !root.svc?.busy
+      onClicked: root.svc?.startPair()
     }
   }
 }
