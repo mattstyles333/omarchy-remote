@@ -12,20 +12,87 @@ BUILD_BIN="${REPO_DIR}/build/omarchy-remoted"
 UNIT_FILE="${SYSTEMD_DIR}/omarchy-remoted.service"
 FORCE_BUILD=0
 FORCE_DOWNLOAD=0
+DO_PAIR=0
 RELEASE_URL="https://github.com/mattstyles333/omarchy-remote/releases/latest/download/omarchy-remoted-linux-x86_64"
 
 for arg in "$@"; do
   case "${arg}" in
     --build) FORCE_BUILD=1 ;;
     --download) FORCE_DOWNLOAD=1 ;;
+    --pair) DO_PAIR=1 ;;
     -h|--help)
-      echo "Usage: omarchy-remote-setup [--build | --download]"
+      echo "Usage: omarchy-remote-setup [--build | --download | --pair]"
       echo "  --build     Build omarchy-remoted from source with tools/blood.sh"
       echo "  --download  Download the latest GitHub Release binary instead of using a bundled copy"
+      echo "  --pair      Start a pairing session and print a QR code in the terminal"
       exit 0
       ;;
   esac
 done
+
+if [[ "${DO_PAIR}" -eq 1 ]]; then
+  if [[ ! -f "${STATE_DIR}/control.token" ]]; then
+    echo "error: control token missing: ${STATE_DIR}/control.token" >&2
+    exit 1
+  fi
+  if ! command -v curl >/dev/null 2>&1; then
+    echo "error: curl is required for --pair" >&2
+    exit 1
+  fi
+  if ! PAIR_RESP="$(curl -fsS -X POST -H @<(printf 'X-Control-Token: %s\n' "$(cat "${STATE_DIR}/control.token")") http://127.0.0.1:17843/admin/pair/start)"; then
+    echo "error: failed to start pairing session (is omarchy-remoted running?)" >&2
+    exit 1
+  fi
+  if ! command -v jq >/dev/null 2>&1; then
+    echo "error: jq is required for --pair" >&2
+    exit 1
+  fi
+  PAIR_CODE="$(printf '%s' "${PAIR_RESP}" | jq -r '.code // .pair // ""')"
+  PAIR_URL="$(printf '%s' "${PAIR_RESP}" | jq -r '.url // ""')"
+  PAIR_PAYLOAD="$(printf '%s' "${PAIR_RESP}" | jq -r '.qr // .uri // ""')"
+  if [[ -z "${PAIR_CODE}" || -z "${PAIR_URL}" ]]; then
+    echo "error: unexpected response from /admin/pair/start" >&2
+    exit 1
+  fi
+  if [[ -z "${PAIR_PAYLOAD}" ]]; then
+    PAIR_PAYLOAD="omarchy-remote://pair?u=${PAIR_URL}&c=${PAIR_CODE}"
+  fi
+  echo "Pair code: ${PAIR_CODE}"
+  echo "Pair URL:  ${PAIR_URL}"
+  if command -v node >/dev/null 2>&1 && [[ -f "${REPO_DIR}/Qr.js" ]]; then
+    node - "${REPO_DIR}/Qr.js" "${PAIR_PAYLOAD}" <<'NODE'
+const fs = require("fs");
+const vm = require("vm");
+const [qrPath, payload] = process.argv.slice(2);
+const src = fs.readFileSync(qrPath, "utf8").replace(/^\.pragma\b.*$/m, "");
+const ctx = vm.createContext({});
+vm.runInContext(src, ctx);
+const qr = ctx.encode(payload);
+const q = 4;
+const size = qr.size;
+const total = size + q * 2;
+const dark = (r, c) => {
+  const mr = r - q;
+  const mc = c - q;
+  if (mr < 0 || mc < 0 || mr >= size || mc >= size) return false;
+  return Boolean(qr.modules[mr][mc]);
+};
+for (let r = 0; r < total; r += 2) {
+  let line = "";
+  for (let c = 0; c < total; c++) {
+    const top = dark(r, c);
+    const bot = r + 1 < total ? dark(r + 1, c) : false;
+    if (top && bot) line += "█";
+    else if (top) line += "▀";
+    else if (bot) line += "▄";
+    else line += " ";
+  }
+  console.log(line);
+}
+NODE
+  fi
+  exit 0
+fi
 
 mkdir -p "${BIN_DIR}" "${SYSTEMD_DIR}"
 mkdir -p "${STATE_DIR}" && chmod 700 "${STATE_DIR}"
@@ -163,3 +230,7 @@ echo "    sudo usermod -aG input \"\$USER\"  # log out and back in"
 echo ""
 echo "==> Keybinding fragment (${REPO_DIR}/bindings.lua.fragment):"
 cat "${REPO_DIR}/bindings.lua.fragment"
+
+if command -v omarchy-shell >/dev/null 2>&1; then
+  omarchy-shell shell reloadPlugins >/dev/null 2>&1 || true
+fi
