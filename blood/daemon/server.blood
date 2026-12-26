@@ -479,6 +479,9 @@ priv fn handle_admin_request(
     }
 
     if method == "POST" && path == "/admin/pair/start" {
+        if tunnel.url.is_empty() {
+            tunnel.refresh()
+        }
         let base_url = tunnel.best_url()
         let ap = auth.start_pair(base_url, ctrl.host)
         let resp = PairStartResp {

@@ -26,6 +26,9 @@ Ui.Panel {
     }
   }
   onCurrentChanged: {
+    if (current === "pair" && svc?.running && !svc?.activePair && !svc?.busy) {
+      svc.startPair()
+    }
     panel.loadedContent?.forceActiveFocus()
   }
 
@@ -41,7 +44,7 @@ Ui.Panel {
     open: root.opened
     centerOnBar: false
     focusTarget: panel.loadedContent
-    contentWidth: panel.fittedContentWidth(Commons.Style.space(420))
+    contentWidth: panel.fittedContentWidth(Commons.Style.space(440))
     contentHeight: panel.fittedContentHeight(panel.loadedContentHeight)
 
     content: Column {
