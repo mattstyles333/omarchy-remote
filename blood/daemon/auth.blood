@@ -1,0 +1,210 @@
+namespace remote_daemon
+
+// Pairing, device token persistence, control token management, and constant-time checks.
+// Never logs tokens or pairing codes.
+
+pub const PAIR_TTL_SECS: i64 = 300
+
+@derive(std.Json)
+pub struct DeviceRecord {
+    pub id: str = ""
+    pub name: str = ""
+    pub token: str = ""
+    pub created_at: i64 = 0
+    pub last_seen_at: i64 = 0
+}
+
+@derive(std.Json)
+pub struct DevicesFile {
+    pub devices: Vec<DeviceRecord> = []
+}
+
+pub struct ActivePair {
+    pub code: str
+    pub uri: str
+    pub expires_at: i64
+}
+
+pub struct AuthState {
+    pub state_dir: str
+    pub control_token: str
+    pub devices: Vec<DeviceRecord>
+    pub active_pair: Option<ActivePair>
+}
+
+pub fn home_dir() -> str needs { std.sys.Env } {
+    std.sys.Env.var("HOME") ?? "/tmp"
+}
+
+pub fn state_dir_path() -> str needs { std.sys.Env } {
+    let h = home_dir()
+    "$h/.local/state/omarchy-remote"
+}
+
+pub fn config_dir_path() -> str needs { std.sys.Env } {
+    let h = home_dir()
+    "$h/.config/omarchy-remote"
+}
+
+pub fn AuthState.load() -> AuthState needs { std.sys.Env, std.sys.Fs, OrC } {
+    let dir = state_dir_path()
+    std.sys.Fs.make_dir_all(dir) catch {
+        std.sys.IoError { .. } => {},
+    }
+    let _ = c_chmod(dir, 0o700)
+
+    let tok_path = "$dir/control.token"
+    let control_token = c_random_hex(32)
+    if control_token.is_empty() {
+        control_token = "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+    std.sys.write_text(tok_path, "$control_token\n") catch {
+        std.sys.IoError { .. } => {},
+    }
+    let _ = c_chmod(tok_path, 0o600)
+
+    let dev_path = "$dir/devices.json"
+    let devices: Vec<DeviceRecord> = []
+    if (std.sys.Fs.exists(dev_path) catch { std.sys.IoError { .. } => false }) {
+        let raw = std.sys.Fs.read_text(dev_path) catch {
+            std.sys.IoError { .. } => "",
+            std.Malformed { .. } => "",
+        }
+        if !raw.is_empty() {
+            let parsed = std.json.decode<DevicesFile>(raw) catch {
+                std.json.Bad { .. } => DevicesFile { devices: [] },
+            }
+            devices = parsed.devices
+        }
+    }
+
+    AuthState {
+        state_dir: dir
+        control_token: control_token
+        devices: devices
+        active_pair: .None
+    }
+}
+
+pub fn AuthState.save_devices(s: AuthState) needs { std.sys.Fs, OrC } {
+    let path = "${s.state_dir}/devices.json"
+    let df = DevicesFile { devices: s.devices.clone() }
+    let encoded = std.json.encode(df)
+    std.sys.write_text(path, encoded) catch {
+        std.sys.IoError { .. } => {},
+    }
+    let _ = c_chmod(path, 0o600)
+}
+
+pub fn AuthState.verify_control(s: AuthState, token: str) -> bool {
+    if token.is_empty() || s.control_token.is_empty() {
+        return false
+    }
+    constant_time_eq(s.control_token, token.trim())
+}
+
+pub fn AuthState.verify_device(mut s: AuthState, token: str) -> Option<str> needs { OrC } {
+    let t = token.trim()
+    if t.is_empty() {
+        return .None
+    }
+    let now = c_now_unix()
+    for i in 0..s.devices.len() {
+        if constant_time_eq(s.devices[i].token, t) {
+            s.devices[i].last_seen_at = now
+            return .Some(s.devices[i].id.clone())
+        }
+    }
+    .None
+}
+
+pub fn AuthState.start_pair(mut s: AuthState, base_url: str, host: str) -> ActivePair needs { OrC } {
+    let code = c_random_hex(8)
+    let uri = remote_proto.build_pair_uri(base_url, code, host)
+    let expires_at = c_now_unix() + PAIR_TTL_SECS
+    let ap = ActivePair {
+        code: code.clone()
+        uri: uri.clone()
+        expires_at: expires_at
+    }
+    s.active_pair = .Some(ActivePair {
+        code: code
+        uri: uri
+        expires_at: expires_at
+    })
+    ap
+}
+
+pub fn AuthState.cancel_pair(mut s: AuthState) {
+    s.active_pair = .None
+}
+
+pub fn AuthState.current_pair(mut s: AuthState) -> Option<(ActivePair, i64)> needs { OrC } {
+    let now = c_now_unix()
+    match s.active_pair {
+        .Some(ap) => {
+            if now >= ap.expires_at {
+                s.active_pair = .None
+                .None
+            } else {
+                .Some((ap.clone(), ap.expires_at - now))
+            }
+        }
+        .None => .None
+    }
+}
+
+pub fn AuthState.redeem_pair(mut s: AuthState, code: str, device_name: str, host: str) -> remote_proto.PairResponse needs { std.sys.Fs, OrC } {
+    let now = c_now_unix()
+    let trimmed = code.trim()
+    let valid = match s.active_pair {
+        .Some(ap) => now < ap.expires_at && constant_time_eq(ap.code, trimmed)
+        .None => false
+    }
+    if !valid {
+        return remote_proto.PairResponse {
+            ok: false
+            error: "invalid_or_expired_code"
+        }
+    }
+    // Single-use pairing code: invalidate immediately
+    s.active_pair = .None
+
+    let id = c_random_hex(6)
+    let token = c_random_hex(32)
+    let name = if device_name.trim().is_empty() { "Phone" } else { device_name.trim() }
+
+    s.devices.push(DeviceRecord {
+        id: id.clone()
+        name: name
+        token: token.clone()
+        created_at: now
+        last_seen_at: now
+    })
+    s.save_devices()
+
+    remote_proto.PairResponse {
+        ok: true
+        device_id: id
+        device_token: token
+        host: host.clone()
+        error: ""
+    }
+}
+
+pub fn AuthState.revoke_device(mut s: AuthState, id: str) -> bool needs { std.sys.Fs, OrC } {
+    let kept: Vec<DeviceRecord> = []
+    let removed = false
+    for i in 0..s.devices.len() {
+        if s.devices[i].id == id {
+            removed = true
+        } else {
+            kept.push(s.devices[i].clone())
+        }
+    }
+    if removed {
+        s.devices = kept
+        s.save_devices()
+    }
+    removed
+}

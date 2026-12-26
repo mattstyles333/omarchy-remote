@@ -1,0 +1,549 @@
+namespace remote_daemon
+
+// Host control backend: /dev/uinput (+ ydotool/wtype fallback), wpctl, playerctl,
+// brightnessctl, hyprctl, wl-copy/wl-paste, power actions, and allowlisted macros.
+
+const BTN_LEFT: i32 = 272
+const BTN_RIGHT: i32 = 273
+const BTN_MIDDLE: i32 = 274
+
+const KEY_LEFTCTRL: i32 = 29
+const KEY_LEFTSHIFT: i32 = 42
+const KEY_LEFTALT: i32 = 56
+const KEY_LEFTMETA: i32 = 125
+
+@derive(std.Json)
+pub struct MacroEntry {
+    pub id: str = ""
+    pub label: str = ""
+    pub icon: str = ""
+    pub command: str = ""
+}
+
+@derive(std.Json)
+pub struct MacrosFile {
+    pub macros: Vec<MacroEntry> = []
+}
+
+@derive(std.Json)
+priv struct HyprWorkspace {
+    pub id: i32 = 0
+    pub name: str = ""
+    pub windows: i32 = 0
+}
+
+@derive(std.Json)
+priv struct HyprWindow {
+    pub address: str = ""
+    pub title: str = ""
+    pub class: str = ""
+    pub workspace: HyprWorkspace = HyprWorkspace {}
+    pub floating: bool = false
+}
+
+pub struct ControlState {
+    pub uinput_fd: i32
+    pub host: str
+    pub macros: Vec<MacroEntry>
+    pub cached: remote_proto.HostState
+    pub last_refresh: i64
+}
+
+priv fn default_macros() -> Vec<MacroEntry> {
+    [
+        MacroEntry { id: "term", label: "Terminal", icon: "terminal", command: "uwsm app -- xdg-terminal-exec" },
+        MacroEntry { id: "browser", label: "Browser", icon: "globe", command: "uwsm app -- xdg-open https://" },
+        MacroEntry { id: "shot", label: "Screenshot", icon: "camera", command: "omarchy-cmd-screenshot" },
+        MacroEntry { id: "lock", label: "Lock", icon: "lock", command: "hyprlock" },
+        MacroEntry { id: "float", label: "Float", icon: "layers", command: "hyprctl dispatch togglefloating" },
+        MacroEntry { id: "full", label: "Fullscreen", icon: "maximize", command: "hyprctl dispatch fullscreen 1" },
+    ]
+}
+
+pub fn load_macros() -> Vec<MacroEntry> needs { std.sys.Env, std.sys.Fs } {
+    let dir = config_dir_path()
+    std.sys.Fs.make_dir_all(dir) catch {
+        std.sys.IoError { .. } => {},
+    }
+    let path = "$dir/macros.json"
+    if !(std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }) {
+        let defs = default_macros()
+        let encoded = std.json.encode(MacrosFile { macros: defs.clone() })
+        std.sys.write_text(path, encoded) catch {
+            std.sys.IoError { .. } => {},
+        }
+        return defs
+    }
+    let raw = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => "",
+        std.Malformed { .. } => "",
+    }
+    if raw.is_empty() {
+        return default_macros()
+    }
+    let parsed = std.json.decode<MacrosFile>(raw) catch {
+        std.json.Bad { .. } => MacrosFile { macros: default_macros() },
+    }
+    if parsed.macros.is_empty() { default_macros() } else { parsed.macros }
+}
+
+pub fn ControlState.init(host: str) -> ControlState needs { std.sys.Env, std.sys.Fs, OrC } {
+    let fd = OrC.uinput_open()
+    let macros = load_macros()
+    let macro_defs: Vec<remote_proto.MacroDef> = []
+    for i in 0..macros.len() {
+        macro_defs.push(remote_proto.MacroDef {
+            id: macros[i].id.clone()
+            label: macros[i].label.clone()
+            icon: macros[i].icon.clone()
+        })
+    }
+    ControlState {
+        uinput_fd: fd
+        host: host.clone()
+        macros: macros
+        cached: remote_proto.HostState {
+            host: host.clone()
+            macros: macro_defs
+            uinput_ready: fd >= 0
+        }
+        last_refresh: 0
+    }
+}
+
+pub fn ControlState.close(mut c: ControlState) needs { OrC } {
+    if c.uinput_fd >= 0 {
+        OrC.uinput_close(c.uinput_fd)
+        c.uinput_fd = -1
+    }
+}
+
+priv fn btn_code(name: str) -> i32 {
+    match name {
+        "right" => BTN_RIGHT
+        "middle" => BTN_MIDDLE
+        _ => BTN_LEFT
+    }
+}
+
+priv fn key_code(name: str) -> i32 {
+    match name {
+        "esc" => 1
+        "1" => 2
+        "2" => 3
+        "3" => 4
+        "4" => 5
+        "5" => 6
+        "6" => 7
+        "7" => 8
+        "8" => 9
+        "9" => 10
+        "0" => 11
+        "backspace" => 14
+        "tab" => 15
+        "q" => 16
+        "w" => 17
+        "e" => 18
+        "r" => 19
+        "t" => 20
+        "y" => 21
+        "u" => 22
+        "i" => 23
+        "o" => 24
+        "p" => 25
+        "enter" => 28
+        "a" => 30
+        "s" => 31
+        "d" => 32
+        "f" => 33
+        "g" => 34
+        "h" => 35
+        "j" => 36
+        "k" => 37
+        "l" => 38
+        "z" => 44
+        "x" => 45
+        "c" => 46
+        "v" => 47
+        "b" => 48
+        "n" => 49
+        "m" => 50
+        "space" => 57
+        "home" => 102
+        "up" => 103
+        "pgup" => 104
+        "left" => 105
+        "right" => 106
+        "end" => 107
+        "down" => 108
+        "pgdn" => 109
+        "delete" => 111
+        "super" => KEY_LEFTMETA
+        _ => 0
+    }
+}
+
+priv fn press_combo(fd: i32, key: i32, ctrl: bool, alt: bool, shift: bool, sup: bool) needs { OrC } {
+    if ctrl { let _ = OrC.uinput_key(fd, KEY_LEFTCTRL, 1) }
+    if alt { let _ = OrC.uinput_key(fd, KEY_LEFTALT, 1) }
+    if shift { let _ = OrC.uinput_key(fd, KEY_LEFTSHIFT, 1) }
+    if sup { let _ = OrC.uinput_key(fd, KEY_LEFTMETA, 1) }
+    let _ = OrC.uinput_key(fd, key, 1)
+    let _ = OrC.uinput_key(fd, key, 0)
+    if sup { let _ = OrC.uinput_key(fd, KEY_LEFTMETA, 0) }
+    if shift { let _ = OrC.uinput_key(fd, KEY_LEFTSHIFT, 0) }
+    if alt { let _ = OrC.uinput_key(fd, KEY_LEFTALT, 0) }
+    if ctrl { let _ = OrC.uinput_key(fd, KEY_LEFTCTRL, 0) }
+}
+
+priv fn handle_key(fd: i32, key: str, mods: str) -> bool needs { OrC } {
+    let ctrl = mods.contains("ctrl")
+    let alt = mods.contains("alt")
+    let shift = mods.contains("shift")
+    let sup = mods.contains("super")
+
+    // Built-in named shortcuts
+    if key == "copy" {
+        if fd >= 0 {
+            press_combo(fd, 46, true, false, false, false)
+            return true
+        }
+        return c_run_cmd_quiet("ydotool key 29:1 46:1 46:0 29:0 >/dev/null 2>&1") == 0
+    }
+    if key == "paste" {
+        if fd >= 0 {
+            press_combo(fd, 47, true, false, false, false)
+            return true
+        }
+        return c_run_cmd_quiet("ydotool key 29:1 47:1 47:0 29:0 >/dev/null 2>&1") == 0
+    }
+    if key == "undo" {
+        if fd >= 0 {
+            press_combo(fd, 44, true, false, false, false)
+            return true
+        }
+        return c_run_cmd_quiet("ydotool key 29:1 44:1 44:0 29:0 >/dev/null 2>&1") == 0
+    }
+    if key == "close" {
+        if fd >= 0 {
+            press_combo(fd, 17, false, false, false, true)
+            return true
+        }
+        return c_run_cmd_quiet("hyprctl dispatch killactive >/dev/null 2>&1") == 0
+    }
+    if key == "launcher" {
+        if fd >= 0 {
+            press_combo(fd, 57, false, false, false, true)
+            return true
+        }
+        return c_run_cmd_quiet("ydotool key 125:1 57:1 57:0 125:0 >/dev/null 2>&1") == 0
+    }
+
+    let code = key_code(key)
+    if code == 0 {
+        return false
+    }
+    if fd >= 0 {
+        press_combo(fd, code, ctrl, alt, shift, sup)
+        return true
+    }
+    let ycmd = "ydotool key $code:1 $code:0 >/dev/null 2>&1"
+    c_run_cmd_quiet(ycmd) == 0
+}
+
+priv fn safe_hypr_addr(addr: str) -> bool {
+    if addr.is_empty() || addr.len() > 32 {
+        return false
+    }
+    for i in 0..addr.len() {
+        let b = addr.byte(i)
+        let ok = (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F') || b == 'x'
+        if !ok {
+            return false
+        }
+    }
+    true
+}
+
+priv fn parse_volume(out: str) -> (i32, bool) {
+    let muted = out.contains("MUTED")
+    let parts = out.trim().split(" ")
+    if parts.len() >= 2 {
+        let f = std.num.parse_f64(parts[1].trim()) catch {
+            std.Malformed { .. } => 0.5,
+        }
+        let pct = (f * 100.0 + 0.5).to_i32()
+        let clamped = if pct < 0 { 0 } else if pct > 150 { 150 } else { pct }
+        (clamped, muted)
+    } else {
+        (50, muted)
+    }
+}
+
+priv fn parse_brightness(out: str) -> i32 {
+    let parts = out.trim().split(",")
+    if parts.len() >= 4 {
+        let pct_str = parts[3].replace("%", "").trim()
+        let v = std.num.parse_i64(pct_str) catch {
+            std.Malformed { .. } => -1,
+            std.Overflow { .. } => -1,
+        }
+        v.to_i32()
+    } else {
+        -1
+    }
+}
+
+pub fn ControlState.refresh_state(mut c: ControlState, tunnel_url: str) needs { OrC } {
+    let (vrc, vout) = c_run_cmd("wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null", 256)
+    let (vol, muted) = if vrc == 0 { parse_volume(vout) } else { (c.cached.volume, c.cached.muted) }
+
+    let (brc, bout) = c_run_cmd("brightnessctl -m 2>/dev/null", 256)
+    let bright = if brc == 0 { parse_brightness(bout) } else { -1 }
+
+    let (mrc, mout) = c_run_cmd("playerctl metadata --format '{{status}}\t{{title}}\t{{artist}}' 2>/dev/null", 1024)
+    let mstatus = ""
+    let mtitle = ""
+    let martist = ""
+    if mrc == 0 && !mout.trim().is_empty() {
+        let mp = mout.trim().split("\t")
+        if mp.len() >= 1 { mstatus = mp[0].clone() }
+        if mp.len() >= 2 { mtitle = mp[1].clone() }
+        if mp.len() >= 3 { martist = mp[2].clone() }
+    }
+
+    let active_ws: i32 = 1
+    let (arc, aout) = c_run_cmd("hyprctl -j activeworkspace 2>/dev/null", 1024)
+    if arc == 0 && !aout.trim().is_empty() {
+        let aws = std.json.decode<HyprWorkspace>(aout) catch {
+            std.json.Bad { .. } => HyprWorkspace { id: 1 },
+        }
+        if aws.id > 0 { active_ws = aws.id }
+    }
+
+    let workspaces: Vec<remote_proto.WorkspaceInfo> = []
+    let (wrc, wout) = c_run_cmd("hyprctl -j workspaces 2>/dev/null", 8192)
+    if wrc == 0 && !wout.trim().is_empty() {
+        let hws = std.json.decode<Vec<HyprWorkspace>>(wout) catch {
+            std.json.Bad { .. } => [],
+        }
+        for i in 0..hws.len() {
+            workspaces.push(remote_proto.WorkspaceInfo {
+                id: hws[i].id
+                name: hws[i].name.clone()
+                windows: hws[i].windows
+                active: hws[i].id == active_ws
+            })
+        }
+    }
+
+    let windows: Vec<remote_proto.WindowInfo> = []
+    let (crc, cout) = c_run_cmd("hyprctl -j clients 2>/dev/null", 16384)
+    if crc == 0 && !cout.trim().is_empty() {
+        let hcs = std.json.decode<Vec<HyprWindow>>(cout) catch {
+            std.json.Bad { .. } => [],
+        }
+        for i in 0..hcs.len() {
+            windows.push(remote_proto.WindowInfo {
+                addr: hcs[i].address.clone()
+                title: hcs[i].title.clone()
+                class_name: hcs[i].class.clone()
+                ws: hcs[i].workspace.id
+                focused: false
+                floating: hcs[i].floating
+            })
+        }
+    }
+
+    let macro_defs: Vec<remote_proto.MacroDef> = []
+    for i in 0..c.macros.len() {
+        macro_defs.push(remote_proto.MacroDef {
+            id: c.macros[i].id.clone()
+            label: c.macros[i].label.clone()
+            icon: c.macros[i].icon.clone()
+        })
+    }
+
+    c.cached = remote_proto.HostState {
+        host: c.host.clone()
+        volume: vol
+        muted: muted
+        brightness: bright
+        media_status: mstatus
+        media_title: mtitle
+        media_artist: martist
+        active_ws: active_ws
+        workspaces: workspaces
+        windows: windows
+        macros: macro_defs
+        uinput_ready: c.uinput_fd >= 0
+        tunnel_url: tunnel_url.clone()
+    }
+    c.last_refresh = c_now_unix()
+}
+
+pub fn ControlState.get_state(mut c: ControlState, tunnel_url: str) -> remote_proto.HostState needs { OrC } {
+    let now = c_now_unix()
+    if (now - c.last_refresh) >= 2 || c.last_refresh == 0 {
+        c.refresh_state(tunnel_url)
+    } else {
+        c.cached.tunnel_url = tunnel_url.clone()
+    }
+    c.cached.clone()
+}
+
+pub fn ControlState.exec_cmd(mut c: ControlState, cmd: remote_proto.RemoteCommand, tunnel_url: str) -> (remote_proto.CmdResponse, bool) needs { OrC } {
+    let op = cmd.op
+    let mutate = false
+
+    if op == "move" {
+        if c.uinput_fd >= 0 {
+            let _ = OrC.uinput_move(c.uinput_fd, cmd.dx, cmd.dy)
+        } else {
+            let _ = c_run_cmd_quiet("ydotool mousemove -- ${cmd.dx} ${cmd.dy} >/dev/null 2>&1")
+        }
+        return (remote_proto.CmdResponse { ok: true }, false)
+    }
+    if op == "scroll" {
+        if c.uinput_fd >= 0 {
+            let _ = OrC.uinput_scroll(c.uinput_fd, cmd.dx, cmd.dy)
+        } else {
+            let _ = c_run_cmd_quiet("ydotool mousemove --wheel -- ${cmd.dx} ${cmd.dy} >/dev/null 2>&1")
+        }
+        return (remote_proto.CmdResponse { ok: true }, false)
+    }
+    if op == "click" {
+        let code = btn_code(cmd.btn)
+        if c.uinput_fd >= 0 {
+            let _ = OrC.uinput_btn(c.uinput_fd, code, 1)
+            let _ = OrC.uinput_btn(c.uinput_fd, code, 0)
+        } else {
+            let _ = c_run_cmd_quiet("ydotool click 0xC0 >/dev/null 2>&1")
+        }
+        return (remote_proto.CmdResponse { ok: true }, false)
+    }
+    if op == "btn_down" {
+        if c.uinput_fd >= 0 {
+            let _ = OrC.uinput_btn(c.uinput_fd, btn_code(cmd.btn), 1)
+        }
+        return (remote_proto.CmdResponse { ok: true }, false)
+    }
+    if op == "btn_up" {
+        if c.uinput_fd >= 0 {
+            let _ = OrC.uinput_btn(c.uinput_fd, btn_code(cmd.btn), 0)
+        }
+        return (remote_proto.CmdResponse { ok: true }, false)
+    }
+    if op == "key" {
+        let ok = handle_key(c.uinput_fd, cmd.key, cmd.mods)
+        return (remote_proto.CmdResponse { ok: ok, error: if ok { "" } else { "unknown_key" } }, false)
+    }
+    if op == "text" {
+        // Never pass typed text via argv! Pipe to wtype via stdin or wl-copy+Ctrl+V.
+        let rc = c_run_cmd_stdin("wtype -", cmd.text)
+        if rc != 0 {
+            let _ = c_run_cmd_stdin("wl-copy", cmd.text)
+            let _ = handle_key(c.uinput_fd, "paste", "ctrl")
+        }
+        return (remote_proto.CmdResponse { ok: true }, false)
+    }
+    if op == "vol_delta" {
+        let step = if cmd.delta >= 0 { "${cmd.delta}%+" } else { "${-cmd.delta}%-" }
+        let _ = c_run_cmd_quiet("wpctl set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ $step >/dev/null 2>&1")
+        mutate = true
+    } else if op == "vol_set" {
+        let v = if cmd.val < 0 { 0 } else if cmd.val > 150 { 150 } else { cmd.val }
+        let _ = c_run_cmd_quiet("wpctl set-volume @DEFAULT_AUDIO_SINK@ $v% >/dev/null 2>&1")
+        mutate = true
+    } else if op == "vol_mute" {
+        let _ = c_run_cmd_quiet("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle >/dev/null 2>&1")
+        mutate = true
+    } else if op == "media" {
+        let sub = match cmd.action {
+            "play_pause" => "play-pause"
+            "next" => "next"
+            "prev" => "previous"
+            _ => ""
+        }
+        if !sub.is_empty() {
+            let _ = c_run_cmd_quiet("playerctl $sub >/dev/null 2>&1")
+            mutate = true
+        }
+    } else if op == "bright_delta" {
+        let step = if cmd.delta >= 0 { "+${cmd.delta}%" } else { "${-cmd.delta}%-" }
+        let _ = c_run_cmd_quiet("brightnessctl set $step >/dev/null 2>&1")
+        mutate = true
+    } else if op == "bright_set" {
+        let v = if cmd.val < 0 { 0 } else if cmd.val > 100 { 100 } else { cmd.val }
+        let _ = c_run_cmd_quiet("brightnessctl set $v% >/dev/null 2>&1")
+        mutate = true
+    } else if op == "ws_switch" {
+        let w = if cmd.ws < 1 { 1 } else if cmd.ws > 20 { 20 } else { cmd.ws }
+        let _ = c_run_cmd_quiet("hyprctl dispatch workspace $w >/dev/null 2>&1")
+        mutate = true
+    } else if op == "ws_delta" {
+        let spec = if cmd.delta >= 0 { "r+1" } else { "r-1" }
+        let _ = c_run_cmd_quiet("hyprctl dispatch workspace $spec >/dev/null 2>&1")
+        mutate = true
+    } else if op == "win_focus" {
+        if safe_hypr_addr(cmd.addr) {
+            let _ = c_run_cmd_quiet("hyprctl dispatch focuswindow address:${cmd.addr} >/dev/null 2>&1")
+            mutate = true
+        }
+    } else if op == "win_close" {
+        if safe_hypr_addr(cmd.addr) {
+            let _ = c_run_cmd_quiet("hyprctl dispatch closewindow address:${cmd.addr} >/dev/null 2>&1")
+            mutate = true
+        }
+    } else if op == "win_float" {
+        let _ = c_run_cmd_quiet("hyprctl dispatch togglefloating >/dev/null 2>&1")
+        mutate = true
+    } else if op == "win_fullscreen" {
+        let _ = c_run_cmd_quiet("hyprctl dispatch fullscreen 1 >/dev/null 2>&1")
+        mutate = true
+    } else if op == "clip_set" {
+        // Never pass clipboard payload in argv!
+        let _ = c_run_cmd_stdin("wl-copy", cmd.text)
+        return (remote_proto.CmdResponse { ok: true }, false)
+    } else if op == "clip_get" {
+        let (rc, out) = c_run_cmd("wl-paste --no-newline 2>/dev/null", 32768)
+        if rc == 0 {
+            return (remote_proto.CmdResponse { ok: true, text: out }, false)
+        }
+        return (remote_proto.CmdResponse { ok: false, error: "clipboard_unavailable" }, false)
+    } else if op == "power" {
+        match cmd.action {
+            "lock" => { let _ = c_run_cmd_quiet("hyprlock >/dev/null 2>&1 &") }
+            "dpms_off" => { let _ = c_run_cmd_quiet("hyprctl dispatch dpms off >/dev/null 2>&1") }
+            "dpms_on" => { let _ = c_run_cmd_quiet("hyprctl dispatch dpms on >/dev/null 2>&1") }
+            "suspend" => { let _ = c_run_cmd_quiet("systemctl suspend >/dev/null 2>&1") }
+            _ => { return (remote_proto.CmdResponse { ok: false, error: "unknown_power_action" }, false) }
+        }
+        return (remote_proto.CmdResponse { ok: true }, false)
+    } else if op == "macro" {
+        // Execute ONLY allowlisted macro IDs from local macros.json
+        for i in 0..c.macros.len() {
+            if c.macros[i].id == cmd.id {
+                let mcmd = c.macros[i].command
+                if !mcmd.is_empty() {
+                    let _ = c_run_cmd_quiet("hyprctl dispatch exec -- $mcmd >/dev/null 2>&1")
+                    mutate = true
+                }
+                return (remote_proto.CmdResponse { ok: true }, mutate)
+            }
+        }
+        return (remote_proto.CmdResponse { ok: false, error: "unknown_macro" }, false)
+    } else if op == "refresh" {
+        c.refresh_state(tunnel_url)
+        return (remote_proto.CmdResponse { ok: true }, true)
+    } else if op == "ping" {
+        return (remote_proto.CmdResponse { ok: true }, false)
+    } else {
+        return (remote_proto.CmdResponse { ok: false, error: "unknown_op" }, false)
+    }
+
+    if mutate {
+        c.refresh_state(tunnel_url)
+    }
+    (remote_proto.CmdResponse { ok: true }, mutate)
+}

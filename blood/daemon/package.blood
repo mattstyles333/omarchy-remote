@@ -1,0 +1,12 @@
+Package {
+    name: "remote_daemon"
+    entry: "remote_daemon.main"
+    deps: [Dep { name: "remote_proto", source: .Path { path: "../proto" } }]
+    ffi: Ffi {
+        symbols: ["or_*"]
+        linux: Link {
+            c_sources: ["c/uinput_shim.c"]
+            c_flags: ["-Wall", "-Wextra", "-Werror", "-O2", "-D_GNU_SOURCE"]
+        }
+    }
+}

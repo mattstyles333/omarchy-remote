@@ -1,0 +1,111 @@
+namespace remote_daemon
+
+@derive(std.Json)
+priv struct DaemonConfig {
+    pub port: u16 = 17842
+    pub admin_port: u16 = 17843
+    pub tunnel_route: str = ""
+    pub use_opentunnel: bool = true
+}
+
+priv fn load_config() -> DaemonConfig needs { std.sys.Env, std.sys.Fs } {
+    let path = "${config_dir_path()}/config.json"
+    if !(std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }) {
+        return DaemonConfig {}
+    }
+    let raw = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => "",
+        std.Malformed { .. } => "",
+    }
+    if raw.is_empty() {
+        return DaemonConfig {}
+    }
+    std.json.decode<DaemonConfig>(raw) catch {
+        std.json.Bad { .. } => DaemonConfig {},
+    }
+}
+
+priv fn print_help() needs { std.sys.Stdio } {
+    let text = "omarchy-remoted 0.1.0 - Native Blood PC daemon for Omarchy Remote\n\n"
+    std.sys.Stdio.write_out(std.bytes.of_str(text).view_of()) catch { std.sys.IoError { .. } => {} }
+    let opts = "Usage: omarchy-remoted [OPTIONS]\n\nOptions:\n  --port N        Public/tunnel HTTP+WS port (default: 17842)\n  --admin-port N  Local admin HTTP port (default: 17843)\n  --no-tunnel     Do not auto-start OpenTunnel route\n  --version       Print version and exit\n  --help          Print this help and exit\n"
+    std.sys.Stdio.write_out(std.bytes.of_str(opts).view_of()) catch { std.sys.IoError { .. } => {} }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, OrC } {
+        let cfg = load_config()
+        let pub_port = cfg.port
+        let adm_port = cfg.admin_port
+        let use_tunnel = cfg.use_opentunnel
+
+        let args = std.os.args()
+        let i: u64 = 0
+        while i < args.len() {
+            let a = args[i]
+            if a == "--help" || a == "-h" {
+                print_help()
+                return 0
+            }
+            if a == "--version" || a == "-V" {
+                let v = "omarchy-remoted 0.1.0\n"
+                std.sys.Stdio.write_out(std.bytes.of_str(v).view_of()) catch { std.sys.IoError { .. } => {} }
+                return 0
+            }
+            if a == "--no-tunnel" {
+                use_tunnel = false
+                i += 1
+                continue
+            }
+            if a == "--port" && (i + 1) < args.len() {
+                let p = std.num.parse_u64(args[i + 1]) catch {
+                    std.Malformed { .. } => pub_port.to_u64(),
+                    std.Overflow { .. } => pub_port.to_u64(),
+                }
+                if p > 0 && p <= 65535 {
+                    pub_port = p.to_u16()
+                }
+                i += 2
+                continue
+            }
+            if a == "--admin-port" && (i + 1) < args.len() {
+                let p = std.num.parse_u64(args[i + 1]) catch {
+                    std.Malformed { .. } => adm_port.to_u64(),
+                    std.Overflow { .. } => adm_port.to_u64(),
+                }
+                if p > 0 && p <= 65535 {
+                    adm_port = p.to_u16()
+                }
+                i += 2
+                continue
+            }
+            i += 1
+        }
+
+        let host = c_hostname()
+        let auth = AuthState.load()
+        let tunnel = TunnelState.init(pub_port, cfg.tunnel_route)
+        if use_tunnel {
+            tunnel.start()
+        }
+        let ctrl = ControlState.init(host)
+
+        let srv = Server.bind(pub_port, adm_port) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("omarchy-remoted: failed to bind ports")
+                ctrl.close()
+                return 1
+            },
+        }
+
+        while true {
+            let worked = srv.poll_once(mut auth, mut ctrl, mut tunnel)
+            if !worked {
+                c_sleep_ms(5)
+            }
+        }
+        srv.close()
+        ctrl.close()
+        0
+    }
+}
