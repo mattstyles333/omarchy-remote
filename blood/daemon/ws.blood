@@ -1,0 +1,249 @@
+namespace remote_daemon
+
+// Pure-Blood RFC 6455 WebSocket handshake (SHA-1 + Base64) and frame codec.
+
+pub const WS_MAX_PAYLOAD: u64 = 65536
+pub const WS_GUID: str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+pub const WS_OP_CONT: u8 = 0x0
+pub const WS_OP_TEXT: u8 = 0x1
+pub const WS_OP_BIN: u8 = 0x2
+pub const WS_OP_CLOSE: u8 = 0x8
+pub const WS_OP_PING: u8 = 0x9
+pub const WS_OP_PONG: u8 = 0xA
+
+pub struct WsFrame {
+    pub opcode: u8
+    pub payload: Vec<u8>
+    pub consumed: u64
+}
+
+pub enum WsDecode {
+    Incomplete
+    Frame(WsFrame)
+    TooLarge
+    ProtocolError
+}
+
+@overflow(wrap)
+priv fn rotl32(x: u32, n: u32) -> u32 {
+    (x << n) | (x >> (32 - n))
+}
+
+@overflow(wrap)
+pub fn sha1(msg: [u8]) -> Vec<u8> {
+    let h0: u32 = 0x67452301
+    let h1: u32 = 0xEFCDAB89
+    let h2: u32 = 0x98BADCFE
+    let h3: u32 = 0x10325476
+    let h4: u32 = 0xC3D2E1F0
+
+    let padded = std.bytes.Bytes.with_capacity(msg.len() + 72)
+    padded.push_bytes(msg)
+    padded.push_byte(0x80)
+    while (padded.len() % 64) != 56 {
+        padded.push_byte(0)
+    }
+    let bit_len = msg.len() * 8
+    padded.push_u64_be(bit_len)
+
+    let data = padded.view_of()
+    let blocks = data.len() / 64
+    let w: Vec<u32> = Vec.with_capacity(80)
+    for _ in 0..80 {
+        w.push(0)
+    }
+
+    for blk in 0..blocks {
+        let base = blk * 64
+        for i in 0..16 {
+            let o = base + i * 4
+            let b0 = data[o].to_u32()
+            let b1 = data[o + 1].to_u32()
+            let b2 = data[o + 2].to_u32()
+            let b3 = data[o + 3].to_u32()
+            w[i] = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3
+        }
+        for i in 16..80 {
+            w[i] = rotl32(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1)
+        }
+
+        let a = h0
+        let b = h1
+        let c = h2
+        let d = h3
+        let e = h4
+
+        for i in 0..80 {
+            let f: u32 = 0
+            let k: u32 = 0
+            if i < 20 {
+                f = (b & c) | ((~b) & d)
+                k = 0x5A827999
+            } else if i < 40 {
+                f = b ^ c ^ d
+                k = 0x6ED9EBA1
+            } else if i < 60 {
+                f = (b & c) | (b & d) | (c & d)
+                k = 0x8F1BBCDC
+            } else {
+                f = b ^ c ^ d
+                k = 0xCA62C1D6
+            }
+            let temp = rotl32(a, 5) + f + e + k + w[i]
+            e = d
+            d = c
+            c = rotl32(b, 30)
+            b = a
+            a = temp
+        }
+
+        h0 = h0 + a
+        h1 = h1 + b
+        h2 = h2 + c
+        h3 = h3 + d
+        h4 = h4 + e
+    }
+
+    let digest = std.bytes.Bytes.with_capacity(20)
+    digest.push_u32_be(h0)
+    digest.push_u32_be(h1)
+    digest.push_u32_be(h2)
+    digest.push_u32_be(h3)
+    digest.push_u32_be(h4)
+    std.bytes.Bytes.into_vec(move digest)
+}
+
+pub fn base64_encode(src: [u8]) -> str {
+    let alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    let out = std.bytes.Bytes.with_capacity(((src.len() + 2) / 3) * 4)
+    let i: u64 = 0
+    while i < src.len() {
+        let b0 = src[i].to_u32()
+        let has1 = (i + 1) < src.len()
+        let has2 = (i + 2) < src.len()
+        let b1 = if has1 { src[i + 1].to_u32() } else { 0 }
+        let b2 = if has2 { src[i + 2].to_u32() } else { 0 }
+        let n = (b0 << 16) | (b1 << 8) | b2
+
+        out.push_byte(alpha.byte(((n >> 18) & 0x3F).to_u64()))
+        out.push_byte(alpha.byte(((n >> 12) & 0x3F).to_u64()))
+        if has1 {
+            out.push_byte(alpha.byte(((n >> 6) & 0x3F).to_u64()))
+        } else {
+            out.push_byte('=')
+        }
+        if has2 {
+            out.push_byte(alpha.byte((n & 0x3F).to_u64()))
+        } else {
+            out.push_byte('=')
+        }
+        i += 3
+    }
+    out.to_str() ?? ""
+}
+
+pub fn ws_accept_key(client_key: str) -> str {
+    let combined = "$client_key$WS_GUID"
+    let raw = std.bytes.of_str(combined)
+    let digest = sha1(raw.view_of())
+    base64_encode(digest.view_of())
+}
+
+pub fn decode_ws_frame(buf: [u8]) -> WsDecode {
+    if buf.len() < 2 {
+        return .Incomplete
+    }
+    let b0 = buf[0]
+    let b1 = buf[1]
+    let opcode = b0 & 0x0F
+    let masked = (b1 & 0x80) != 0
+    let len7 = (b1 & 0x7F).to_u64()
+
+    let hdr_len: u64 = 2
+    let payload_len: u64 = len7
+    if len7 == 126 {
+        if buf.len() < 4 {
+            return .Incomplete
+        }
+        payload_len = (buf[2].to_u64() << 8) | buf[3].to_u64()
+        hdr_len = 4
+    } else if len7 == 127 {
+        if buf.len() < 10 {
+            return .Incomplete
+        }
+        let hi = (buf[2].to_u64() << 24) | (buf[3].to_u64() << 16) | (buf[4].to_u64() << 8) | buf[5].to_u64()
+        if hi != 0 {
+            return .TooLarge
+        }
+        payload_len = (buf[6].to_u64() << 24) | (buf[7].to_u64() << 16) | (buf[8].to_u64() << 8) | buf[9].to_u64()
+        hdr_len = 10
+    }
+
+    if payload_len > WS_MAX_PAYLOAD {
+        return .TooLarge
+    }
+
+    let mask_off = hdr_len
+    if masked {
+        hdr_len += 4
+    }
+    let total = hdr_len + payload_len
+    if buf.len() < total {
+        return .Incomplete
+    }
+
+    let payload: Vec<u8> = Vec.with_capacity(payload_len)
+    if masked {
+        let m0 = buf[mask_off]
+        let m1 = buf[mask_off + 1]
+        let m2 = buf[mask_off + 2]
+        let m3 = buf[mask_off + 3]
+        for i in 0..payload_len {
+            let mb = match i % 4 {
+                0 => m0
+                1 => m1
+                2 => m2
+                _ => m3
+            }
+            payload.push(buf[hdr_len + i] ^ mb)
+        }
+    } else {
+        for i in 0..payload_len {
+            payload.push(buf[hdr_len + i])
+        }
+    }
+
+    .Frame(WsFrame { opcode: opcode, payload: payload, consumed: total })
+}
+
+pub fn encode_ws_frame(opcode: u8, payload: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(payload.len() + 10)
+    out.push_byte(0x80 | (opcode & 0x0F))
+    let n = payload.len()
+    if n < 126 {
+        out.push_byte(n.to_u8())
+    } else if n < 65536 {
+        out.push_byte(126)
+        out.push_u16_be(n.to_u16())
+    } else {
+        out.push_byte(127)
+        out.push_u64_be(n)
+    }
+    out.push_bytes(payload)
+    std.bytes.Bytes.into_vec(move out)
+}
+
+pub fn encode_ws_text(s: str) -> Vec<u8> {
+    let b = std.bytes.of_str(s)
+    encode_ws_frame(WS_OP_TEXT, b.view_of())
+}
+
+pub fn encode_ws_pong(payload: [u8]) -> Vec<u8> {
+    encode_ws_frame(WS_OP_PONG, payload)
+}
+
+pub fn encode_ws_close() -> Vec<u8> {
+    let empty: Vec<u8> = []
+    encode_ws_frame(WS_OP_CLOSE, empty.view_of())
+}
