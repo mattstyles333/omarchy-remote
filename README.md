@@ -1,55 +1,78 @@
 # Omarchy Remote
 
-Control your Omarchy PC from your Android phone over OpenTunnel with QR pairing. Built in Blood `0.0.23` with Lifeblood's UI kit, a standalone Omarchy 4 shell plugin, a native Linux daemon (`omarchy-remoted`), and a standalone Android APK.
+Control your Omarchy PC from your Android phone over OpenTunnel with QR pairing. Built with a standalone Omarchy 4 shell plugin, a native Linux daemon (`omarchy-remoted`) in Blood `0.0.23`, and a standalone Android APK.
 
 ## Features
-- Trackpad with tap, right-click, drag, scroll, and 2-/3-finger multitouch gestures
-- Keyboard and text typing bar
-- Volume, mute, brightness, and media playback controls
-- Hyprland workspace switching, window focus/close/float/fullscreen
-- Clipboard sync (push/pull)
-- Custom quick-action macros (`~/.config/omarchy-remote/macros.json`)
-- Safe hold-to-confirm power actions (lock, display off, sleep)
 
-## Architecture
-- **Omarchy plugin** (repo root): `BarWidget.qml`, `Panel.qml`, `Service.qml` talking to the local admin listener on `127.0.0.1:17843` with `X-Control-Token`.
-- **PC daemon** (`omarchy-remoted`): dual-port HTTP/1.1 + RFC 6455 WebSocket daemon. Public/tunneled port `127.0.0.1:17842` serves `/health`, `/v1/pair`, `/v1/state`, `/v1/cmd`, and `/v1/ws`. Local admin port `127.0.0.1:17843` is never routed by OpenTunnel.
-- **OpenTunnel**: terminates TLS (`https://<route>.<id>.opentunnel.xyz`) and forwards to `127.0.0.1:17842`.
-- **Android APK** (`Omarchy Remote`): Kotlin + OkHttp HTTPS/WSS + Camera2/ZXing QR scanner wrapping the Blood `libremote.so` UI.
+- **Trackpad & gestures:** tap, right-click, drag, scroll, and multi-finger gestures
+- **Keyboard & IME:** text typing bar and direct key input
+- **Media, volume & brightness:** playback controls, volume/mute, and display brightness
+- **Hyprland control:** workspaces, windows (focus/close/float/fullscreen), and custom macros
+- **Clipboard share:** push and pull clipboard text
+- **Safe power actions:** hold-to-confirm Lock, Display Off, and Sleep
+- **Themes:** Signal, Land, and Glass Blood UI themes
+- **Zero-config TLS:** OpenTunnel blind TLS forwarding + QR pairing
 
-## Install
+## Download Android APK
 
-### 1. Omarchy Plugin
-```sh
-omarchy plugin add <git-url> --enable
-# Later updates:
-omarchy plugin update mattstyles333.remote
+- **Latest release APK:** [omarchy-remote.apk](https://github.com/mattstyles333/omarchy-remote/releases/latest/download/omarchy-remote.apk)
+- **All releases:** [GitHub Releases](https://github.com/mattstyles333/omarchy-remote/releases)
+
+## Install with an AI Agent (1 prompt)
+
+Paste this into your AI coding agent on your Omarchy PC:
+
+> Install and verify Omarchy Remote on this machine by following `https://github.com/mattstyles333/omarchy-remote/blob/main/docs/agent-install.md`.
+
+## Manual Install (Omarchy PC)
+
+```bash
+yay -S opentunnel-bin
+omarchy plugin add https://github.com/mattstyles333/omarchy-remote.git --enable
+~/.config/omarchy/plugins/mattstyles333.remote/bin/omarchy-remote-setup
 ```
 
-### 2. Daemon (`omarchy-remoted`) & OpenTunnel
-Install the bundled prebuilt `bin/omarchy-remoted-linux-x86_64` to `~/.local/bin/omarchy-remoted`, configure and start `omarchy-remoted.service`, and verify `/health` (no Blood compiler required on x86_64 Linux):
-```sh
-./bin/omarchy-remote-setup
-```
-To build from source instead (requires Blood `0.0.23` and clang):
-```sh
-./bin/omarchy-remote-setup --build
-```
-Install [OpenTunnel](https://github.com/anomalyco/opentunnel) (`yay -S opentunnel-bin`) if you want remote HTTPS access outside your LAN. Pair your phone from the Omarchy Remote bar panel by scanning the displayed QR code (`omarchy-remote://pair?u=...&c=...&n=...`).
+Update later:
 
-### 3. Android APK
-```sh
+```bash
+omarchy plugin update mattstyles333.remote && ~/.config/omarchy/plugins/mattstyles333.remote/bin/omarchy-remote-setup
+```
+
+No Blood compiler is needed on x86_64 Linux — setup installs the bundled `bin/omarchy-remoted-linux-x86_64` binary.
+
+## Pair Your Phone
+
+1. Install [omarchy-remote.apk](https://github.com/mattstyles333/omarchy-remote/releases/latest/download/omarchy-remote.apk) on your Android phone.
+2. Open the **Remote** icon in your Omarchy bar and switch to the **Pair** tab.
+3. Tap **Scan QR Code** on your phone and scan the code.
+
+## Documentation
+
+- [AI Agent Install Guide](docs/agent-install.md)
+- [Architecture](docs/architecture.md)
+- [Custom Macros](docs/macros.md)
+- [Troubleshooting](docs/troubleshooting.md)
+- [AGENTS.md](AGENTS.md)
+
+## Building from Source
+
+Daemon (`omarchy-remoted`, requires Blood `0.0.23` and clang):
+
+```bash
+cd blood
+../tools/blood.sh pkg fetch
+../tools/blood.sh build remote_daemon.main -o ../build/omarchy-remoted
+```
+
+Android APK:
+
+```bash
 cd blood
 ../tools/blood.sh build remote_ui.load --emit cdylib --target android-arm64
 cd ../android
 ./gradlew :app:assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-## Development
-```sh
-cd blood
-../tools/blood.sh pkg fetch
-../tools/blood.sh check .
-../tools/blood.sh lint .
-```
+## License
+
+[MIT](LICENSE)

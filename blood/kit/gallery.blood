@@ -61,7 +61,7 @@ priv fn asks<Msg>(mut v: ui.View<Msg>, l: Look, send: |GalleryMsg| -> Msg from {
             text_end(mut v, l, "age", .Number, "2 min", .Soft)
         }
         text(mut v, l, "title", .Title, "Run the release build?")
-        text(mut v, l, "line", .Meta, "Opagent wants to run one command in folio-launcher.", .Soft)
+        text(mut v, l, "line", .Meta, "Remote wants to run one command on your PC.", .Soft)
         v.row("answers", ui.Box { gap: l.gap * 0.75, pad: ui.Insets { top: 4.0 } }) { mut v =>
             button(mut v, l, "yes", "Approve", .Filled, send(.Nothing))
             button(mut v, l, "no", "Deny", .Quiet, send(.Nothing))

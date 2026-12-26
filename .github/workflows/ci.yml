@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: pacman -Syu --noconfirm git jq shellcheck nodejs
+
+      - name: Fetch omarchy-plugin-validate (v4.6.1)
+        run: |
+          git clone --depth 1 --branch v4.6.1 https://github.com/omacom/omarchy.git /tmp/omarchy
+          /tmp/omarchy/bin/omarchy-plugin-validate .
+
+      - name: Run shellcheck
+        run: shellcheck bin/omarchy-remote-setup scripts/check.sh tools/blood.sh
+
+      - name: Run repo checks
+        run: ./scripts/check.sh

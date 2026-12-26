@@ -48,7 +48,7 @@ elif [[ "${FORCE_BUILD}" -eq 0 && "${ARCH}" == "x86_64" && -f "${PREBUILT_BIN}" 
   echo "==> Installing prebuilt omarchy-remoted-linux-x86_64 to ${DAEMON_BIN}"
   install -m 755 "${PREBUILT_BIN}" "${DAEMON_BIN}"
 elif [[ -x "${REPO_DIR}/tools/blood.sh" && -f "${REPO_DIR}/blood/workspace.blood" ]]; then
-  if [[ -z "${BLOOD:-}" ]] && ! command -v blood >/dev/null 2>&1 && [[ ! -x /home/postgres/.local/opt/blood-0.0.23/blood ]]; then
+  if [[ -z "${BLOOD:-}" ]] && ! command -v blood >/dev/null 2>&1 && [[ ! -x "${HOME}/.local/opt/blood-0.0.23/blood" ]]; then
     echo "error: blood compiler not found for building on ${ARCH}; install blood or use an x86_64 prebuilt binary" >&2
     exit 1
   fi
