@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "mattstyles333.remote",
+  "name": "Remote",
+  "version": "0.1.0",
+  "kinds": ["service", "bar-widget"],
+  "entryPoints": {"service": "Service.qml", "barWidget": "BarWidget.qml"},
+  "barWidget": {
+    "displayName": "Remote",
+    "category": "Utilities",
+    "allowMultiple": false,
+    "defaultSection": "centerEnd",
+    "defaults": {
+      "daemonPort": 17842,
+      "adminPort": 17843,
+      "autoStartDaemon": true,
+      "showConnectedCount": true
+    },
+    "schema": [
+      {"key": "daemonPort", "type": "integer", "label": "Daemon port", "min": 1024, "max": 65535, "step": 1, "defaultValue": 17842},
+      {"key": "adminPort", "type": "integer", "label": "Admin port", "min": 1024, "max": 65535, "step": 1, "defaultValue": 17843},
+      {"key": "autoStartDaemon", "type": "boolean", "label": "Auto-start daemon", "defaultValue": true},
+      {"key": "showConnectedCount", "type": "boolean", "label": "Show connected phone count", "defaultValue": true}
+    ]
+  }
+}
