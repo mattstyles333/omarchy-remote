@@ -287,7 +287,6 @@ class MainActivity : Activity() {
     private fun launchQrScanner() {
         val options = GmsBarcodeScannerOptions.Builder()
             .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
-            .enableAutoZoom()
             .build()
         runCatching {
             GmsBarcodeScanning.getClient(this, options)
