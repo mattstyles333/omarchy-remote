@@ -123,6 +123,26 @@ if command -v systemctl >/dev/null 2>&1; then
   fi
   if [[ -f "${STATE_DIR}/control.token" ]]; then
     echo "  [ok] control token present: ${STATE_DIR}/control.token"
+    if command -v curl >/dev/null 2>&1; then
+      if ADMIN_STATUS="$(curl -sf -H @<(printf 'X-Control-Token: %s\n' "$(cat "${STATE_DIR}/control.token")") http://127.0.0.1:17843/admin/status 2>/dev/null)"; then
+        if command -v jq >/dev/null 2>&1; then
+          T_STATE="$(printf '%s' "${ADMIN_STATUS}" | jq -r '.tunnel_state // "unknown"')"
+          T_URL="$(printf '%s' "${ADMIN_STATUS}" | jq -r '.tunnel_url // ""')"
+          L_URL="$(printf '%s' "${ADMIN_STATUS}" | jq -r '.lan_url // ""')"
+          if [[ -n "${T_URL}" ]]; then
+            echo "  [ok] admin auth ok: tunnel_state=${T_STATE} tunnel_url=${T_URL}"
+          elif [[ -n "${L_URL}" ]]; then
+            echo "  [ok] admin auth ok: tunnel_state=${T_STATE} lan_url=${L_URL}"
+          else
+            echo "  [ok] admin auth ok: tunnel_state=${T_STATE}"
+          fi
+        else
+          echo "  [ok] admin auth ok: http://127.0.0.1:17843/admin/status"
+        fi
+      else
+        echo "  [warn] admin probe failed (http://127.0.0.1:17843/admin/status)"
+      fi
+    fi
   else
     echo "  [warn] control token missing: ${STATE_DIR}/control.token"
   fi

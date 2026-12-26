@@ -489,3 +489,95 @@ function toSvg(text, quiet) {
 function toDataUri(text, quiet) {
   return "data:image/svg+xml;utf8," + encodeURIComponent(toSvg(text, quiet))
 }
+
+var BASE64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+function base64Encode(bytes) {
+  var out = ""
+  var len = bytes.length
+  for (var i = 0; i < len; i += 3) {
+    var b0 = bytes[i] & 0xff
+    var has1 = i + 1 < len
+    var has2 = i + 2 < len
+    var b1 = has1 ? (bytes[i + 1] & 0xff) : 0
+    var b2 = has2 ? (bytes[i + 2] & 0xff) : 0
+    var n = (b0 << 16) | (b1 << 8) | b2
+    out += BASE64_CHARS.charAt((n >> 18) & 0x3f)
+    out += BASE64_CHARS.charAt((n >> 12) & 0x3f)
+    out += has1 ? BASE64_CHARS.charAt((n >> 6) & 0x3f) : "="
+    out += has2 ? BASE64_CHARS.charAt(n & 0x3f) : "="
+  }
+  return out
+}
+
+function writeU32LE(arr, offset, val) {
+  arr[offset] = val & 0xff
+  arr[offset + 1] = (val >> 8) & 0xff
+  arr[offset + 2] = (val >> 16) & 0xff
+  arr[offset + 3] = (val >> 24) & 0xff
+}
+
+function writeU16LE(arr, offset, val) {
+  arr[offset] = val & 0xff
+  arr[offset + 1] = (val >> 8) & 0xff
+}
+
+function toBmpDataUri(text, quiet, scale) {
+  var q = (quiet === undefined || quiet === null) ? 4 : Math.max(0, Math.floor(Number(quiet)))
+  var s = (scale === undefined || scale === null) ? 4 : Math.max(1, Math.floor(Number(scale)))
+  var qr = encode(text)
+  var size = qr.size
+  var totalModules = size + q * 2
+  var width = totalModules * s
+  var height = width
+  var rowStride = Math.floor((width + 31) / 32) * 4
+  var pixelDataSize = rowStride * height
+  var headerSize = 14 + 40 + 8 // BITMAPFILEHEADER + BITMAPINFOHEADER + 2-color palette
+  var fileSize = headerSize + pixelDataSize
+
+  var bytes = new Array(fileSize)
+  for (var z = 0; z < fileSize; z++) bytes[z] = 0
+
+  // BITMAPFILEHEADER (14 bytes)
+  bytes[0] = 0x42 // 'B'
+  bytes[1] = 0x4d // 'M'
+  writeU32LE(bytes, 2, fileSize)
+  writeU32LE(bytes, 10, headerSize)
+
+  // BITMAPINFOHEADER (40 bytes)
+  writeU32LE(bytes, 14, 40)       // biSize
+  writeU32LE(bytes, 18, width)    // biWidth
+  writeU32LE(bytes, 22, height)   // biHeight (positive = bottom-up)
+  writeU16LE(bytes, 26, 1)        // biPlanes
+  writeU16LE(bytes, 28, 1)        // biBitCount (1-bit monochrome)
+  writeU32LE(bytes, 30, 0)        // biCompression (BI_RGB)
+  writeU32LE(bytes, 34, pixelDataSize) // biSizeImage
+  writeU32LE(bytes, 38, 2835)     // biXPelsPerMeter (~72 DPI)
+  writeU32LE(bytes, 42, 2835)     // biYPelsPerMeter (~72 DPI)
+  writeU32LE(bytes, 46, 2)        // biClrUsed
+  writeU32LE(bytes, 50, 2)        // biClrImportant
+
+  // Color table (8 bytes): index 0 = white, index 1 = black
+  bytes[54] = 0xff; bytes[55] = 0xff; bytes[56] = 0xff; bytes[57] = 0x00
+  bytes[58] = 0x00; bytes[59] = 0x00; bytes[60] = 0x00; bytes[61] = 0x00
+
+  // Bottom-up 1-bit pixel rows (MSB first)
+  for (var mr = 0; mr < size; mr++) {
+    var row = qr.modules[mr]
+    for (var mc = 0; mc < size; mc++) {
+      if (!row[mc]) continue
+      var xStart = (mc + q) * s
+      var yTop = (mr + q) * s
+      for (var dy = 0; dy < s; dy++) {
+        var yBmp = height - 1 - (yTop + dy)
+        var rowOff = headerSize + yBmp * rowStride
+        for (var dx = 0; dx < s; dx++) {
+          var x = xStart + dx
+          bytes[rowOff + (x >> 3)] |= (0x80 >> (x & 7))
+        }
+      }
+    }
+  }
+
+  return "data:image/bmp;base64," + base64Encode(bytes)
+}

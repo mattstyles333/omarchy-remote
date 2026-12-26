@@ -26,6 +26,8 @@ Item {
   property string lastError: ""
   property bool startAttempted: false
   property int pairCountdown: 0
+  property bool retryingAuth: false
+  property var pendingAuthRetries: []
 
   readonly property bool running: Boolean(status?.running)
   readonly property bool dimmed: !running
@@ -109,6 +111,21 @@ Item {
     running: false
   }
 
+  Timer {
+    id: authRetryTimer
+    interval: 150
+    repeat: false
+    onTriggered: {
+      root.retryingAuth = false
+      const queue = root.pendingAuthRetries
+      root.pendingAuthRetries = []
+      for (let i = 0; i < queue.length; i++) {
+        const req = queue[i]
+        root.adminRequest(req.method, req.path, req.body, req.onDone, true)
+      }
+    }
+  }
+
   function maybeAutoStart() {
     if (!autoStartDaemon || startAttempted || launchProc.running) return
     startAttempted = true
@@ -116,7 +133,7 @@ Item {
     launchProc.running = true
   }
 
-  function adminRequest(method, path, body, onDone) {
+  function adminRequest(method, path, body, onDone, retried) {
     if (!controlToken) {
       lastError = "Daemon token not found"
       maybeAutoStart()
@@ -135,6 +152,11 @@ Item {
         lastError = ""
         const parsed = Model.parse(xhr.responseText, {})
         if (onDone) onDone(true, parsed)
+      } else if (xhr.status === 401 && !retried) {
+        tokenFile.reload()
+        pendingAuthRetries.push({method: method, path: path, body: body, onDone: onDone})
+        retryingAuth = true
+        authRetryTimer.restart()
       } else {
         lastError = xhr.status === 0 ? "Daemon unreachable" : ("HTTP " + xhr.status)
         if (xhr.status === 0) {

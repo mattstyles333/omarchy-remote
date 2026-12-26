@@ -22,7 +22,7 @@ ModuleList {
       return
     }
     try {
-      qrDataUri = Qr.toDataUri(pairUri, 4)
+      qrDataUri = Qr.toBmpDataUri(pairUri, 4, 4)
       qrError = ""
     } catch (err) {
       qrDataUri = ""
@@ -31,7 +31,12 @@ ModuleList {
   }
 
   onPairUriChanged: rebuildQr()
-  Component.onCompleted: rebuildQr()
+  Component.onCompleted: {
+    rebuildQr()
+    if (svc?.running && !svc?.activePair && !svc?.busy) {
+      svc.startPair()
+    }
+  }
 
   Column {
     width: root.width
@@ -51,6 +56,20 @@ ModuleList {
       width: root.width
       strong: true
       text: "QR error: " + root.qrError
+    }
+
+    Label {
+      visible: Boolean(root.svc?.lastError)
+      width: root.width
+      strong: true
+      text: "Daemon error: " + String(root.svc?.lastError ?? "")
+    }
+
+    Label {
+      visible: qrImage.status === Image.Error
+      width: root.width
+      strong: true
+      text: "Failed to render QR image"
     }
 
     Rectangle {
