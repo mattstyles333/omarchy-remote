@@ -5,11 +5,15 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.widget.TextView
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
@@ -227,9 +231,16 @@ class MainActivity : Activity() {
                 remote.sendCommand(cmd)
             }
 
-            "pair_scan" -> {
-                @Suppress("DEPRECATION")
-                startActivityForResult(Intent(this, QrScannerActivity::class.java), REQ_QR_SCAN)
+            "pair_scan" -> launchQrScanner()
+
+            "pair_paste" -> {
+                val text = readAndroidClipboard().orEmpty()
+                val pair = parsePairingPayload(text)
+                if (pair != null) {
+                    remote.pair(pair.first, pair.second)
+                } else {
+                    remote.reportError("Copy a pairing link from Omarchy Remote first")
+                }
             }
 
             "pair_manual" -> {
@@ -271,6 +282,51 @@ class MainActivity : Activity() {
                 buzz(kind)
             }
         }
+    }
+
+    private fun launchQrScanner() {
+        val options = GmsBarcodeScannerOptions.Builder()
+            .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+            .enableAutoZoom()
+            .build()
+        runCatching {
+            GmsBarcodeScanning.getClient(this, options)
+                .startScan()
+                .addOnSuccessListener { barcode -> handleScannedQr(barcode.rawValue.orEmpty()) }
+                .addOnFailureListener { launchFallbackCameraScanner() }
+                .addOnCanceledListener { /* user cancelled cleanly */ }
+        }.onFailure {
+            launchFallbackCameraScanner()
+        }
+    }
+
+    private fun launchFallbackCameraScanner() {
+        @Suppress("DEPRECATION")
+        startActivityForResult(Intent(this, QrScannerActivity::class.java), REQ_QR_SCAN)
+    }
+
+    private fun handleScannedQr(raw: String) {
+        val pair = parsePairingPayload(raw)
+        if (pair != null) {
+            remote.pair(pair.first, pair.second)
+        } else {
+            remote.reportError("Scanned QR is not an Omarchy Remote code")
+        }
+    }
+
+    private fun parsePairingPayload(raw: String): Pair<String, String>? {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return null
+        val uri = runCatching { Uri.parse(trimmed) }.getOrNull()
+        if (uri?.scheme == "omarchy-remote" && uri.host == "pair") {
+            val url = uri.getQueryParameter("u")?.trim().orEmpty()
+            val code = uri.getQueryParameter("c")?.trim().orEmpty()
+            if (url.isNotBlank() && code.isNotBlank()) return url to code
+        }
+        val obj = runCatching { json.parseToJsonElement(trimmed).jsonObject }.getOrNull() ?: return null
+        val url = obj["url"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        val code = (obj["pair"] ?: obj["code"])?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        return if (url.isNotBlank() && code.isNotBlank()) url to code else null
     }
 
     private fun pushPrefs() {

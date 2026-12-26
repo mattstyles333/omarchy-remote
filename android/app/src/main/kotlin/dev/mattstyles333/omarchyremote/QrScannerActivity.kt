@@ -56,6 +56,7 @@ class QrScannerActivity : Activity() {
     private var availableAfModes: IntArray = IntArray(0)
     private var previewSize: android.util.Size? = null
     private var lastNonMatchHintAt = 0L
+    private var frameCounter = 0L
 
     private val delivered = AtomicBoolean(false)
     private val reader = MultiFormatReader().apply {
@@ -267,14 +268,23 @@ class QrScannerActivity : Activity() {
                         height,
                         false,
                     )
-                    val hybrid = BinaryBitmap(HybridBinarizer(source))
-                    var result = runCatching { reader.decodeWithState(hybrid) }.getOrNull()
-                    reader.reset()
+                    var result = decodeSource(source)
+                    // Fallback: rotate Y buffer 90° clockwise for portrait-held devices
                     if (result == null) {
-                        val global = BinaryBitmap(GlobalHistogramBinarizer(source))
-                        result = runCatching { reader.decodeWithState(global) }.getOrNull()
-                        reader.reset()
+                        val rotated = rotateY90CW(data, width, height)
+                        val rotatedSource = PlanarYUVLuminanceSource(
+                            rotated,
+                            height,
+                            width,
+                            0,
+                            0,
+                            height,
+                            width,
+                            false,
+                        )
+                        result = decodeSource(rotatedSource)
                     }
+                    frameCounter++
                     if (result != null) {
                         handleDecoded(result.text)
                     }
@@ -371,6 +381,29 @@ class QrScannerActivity : Activity() {
         val scaleY = (orientedH * scale) / viewH
         matrix.setScale(scaleX, scaleY, cx, cy)
         preview.setTransform(matrix)
+    }
+
+    private fun decodeSource(source: PlanarYUVLuminanceSource): com.google.zxing.Result? {
+        val hybrid = BinaryBitmap(HybridBinarizer(source))
+        var result = runCatching { reader.decodeWithState(hybrid) }.getOrNull()
+        reader.reset()
+        if (result == null) {
+            val global = BinaryBitmap(GlobalHistogramBinarizer(source))
+            result = runCatching { reader.decodeWithState(global) }.getOrNull()
+            reader.reset()
+        }
+        return result
+    }
+
+    private fun rotateY90CW(src: ByteArray, width: Int, height: Int): ByteArray {
+        val dst = ByteArray(width * height)
+        var i = 0
+        for (x in 0 until width) {
+            for (y in height - 1 downTo 0) {
+                dst[i++] = src[y * width + x]
+            }
+        }
+        return dst
     }
 
     private fun handleDecoded(rawText: String) {
