@@ -48,6 +48,10 @@ pub fn bridge_pair_manual_json(url: str, code: str) -> str {
     std.json.encode(remote_proto.BridgeCommand { r#do: "pair_manual", url: url.clone(), code: code.clone() })
 }
 
+pub fn bridge_pc_json(action: str, pc_id: str) -> str {
+    std.json.encode(remote_proto.BridgeCommand { r#do: action.clone(), pc_id: pc_id.clone() })
+}
+
 pub fn bridge_set_pref_json(p: remote_proto.PrefsPayload) -> str {
     std.json.encode(remote_proto.BridgeCommand {
         r#do: "set_pref"

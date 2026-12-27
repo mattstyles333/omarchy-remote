@@ -8,6 +8,20 @@ priv fn draw_top(s: RemoteState, mut v: ui.View<Msg>) {
             one_line(mut v, look, "name", .Title, "Omarchy Remote", look.ink)
             return
         }
+        if (s.adding_pc) {
+            v.stack("back_box", ui.Box { w: .Fixed { pt: 48.0 }, h: .Hug }) { mut v =>
+                icon_key(mut v, look, "back", .Back, "Back", .Plain, 48.0, .CancelAddPc)
+            }
+            one_line(mut v, look, "name", .Title, "Add computer", look.ink)
+            return
+        }
+        if (s.switcher_open) {
+            v.stack("back_box", ui.Box { w: .Fixed { pt: 48.0 }, h: .Hug }) { mut v =>
+                icon_key(mut v, look, "back", .Back, "Back", .Plain, 48.0, .CloseSwitcher)
+            }
+            one_line(mut v, look, "name", .Title, "Computers", look.ink)
+            return
+        }
         if (s.settings_open) {
             v.stack("back_box", ui.Box { w: .Fixed { pt: 48.0 }, h: .Hug }) { mut v =>
                 icon_key(mut v, look, "back", .Back, "Back", .Plain, 48.0, .CloseSettings)
@@ -19,12 +33,13 @@ priv fn draw_top(s: RemoteState, mut v: ui.View<Msg>) {
         let dot = v.style(ui.Style { bg: .Some(colour), radius: 5.0 })
         v.rect("dot", ui.Box { w: .Fixed { pt: 10.0 }, h: .Fixed { pt: 10.0 }, style: dot })
         let host = if (s.conn.host != "") { s.conn.host.clone() } else if (s.host.host != "") { s.host.host.clone() } else { "Omarchy Remote" }
-        let said = "${host}, ${if (s.connected()) { "connected" } else { "not connected" }}. Open settings"
+        let said = "${host}, ${if (s.connected()) { "connected" } else { "not connected" }}. Switch or add computer"
         v.stack("name_box", ui.Box { w: .Fill, h: .Fixed { pt: 48.0 } }) { mut v =>
-            icon_key_base(mut v, look, said, .Plain, .OpenSettings)
-            v.col("art", ui.Box { w: .Fill, h: .Fill, justify: .Center }) { mut v =>
+            icon_key_base(mut v, look, said, .Plain, .OpenSwitcher)
+            v.row("art", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 4.0 }) { mut v =>
                 one_line(mut v, look, "name", .Body, host, look.ink)
                 v.decorative()
+                icon(mut v, "caret", .ChevronDown, look.soft, 16.0)
             }
             v.decorative()
         }
@@ -39,7 +54,7 @@ priv fn draw_top(s: RemoteState, mut v: ui.View<Msg>) {
 
 /// One line when the PC is out of reach or has refused something.
 priv fn draw_notice(s: RemoteState, mut v: ui.View<Msg>) {
-    if (!s.seen_conn || s.pairing() || s.settings_open) { return }
+    if (!s.seen_conn || s.modal_open()) { return }
     let look = s.look
     let down = !s.connected()
     if (!down && s.conn.error == "") { return }
@@ -75,7 +90,7 @@ impl ui.App<Msg> for RemoteState {
     fn draw(s: Self, mut v: ui.View<Msg>) {
         let look = s.look
         let bg = v.style(ui.Style { bg: .Some(look.ground) })
-        let page = s.settings_open || s.pairing()
+        let page = s.modal_open()
         let typing = s.keyboard_h > 0.0
         v.stack("remote", ui.Box { w: .Fill, h: .Fill, style: bg }) { mut v =>
             v.col("shell", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { top: s.top, bottom: std.num.max<f32>(s.bottom, s.keyboard_h + s.bottom) } }) { mut v =>
@@ -85,7 +100,11 @@ impl ui.App<Msg> for RemoteState {
                 // Out of reach, the controls stay where they are and look it.
                 let off = s.seen_conn && !page && !s.connected()
                 v.stack("body", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { opacity: if (off) { 0.4 } else { 1.0 } }) }) { mut v =>
-                    if (page) {
+                    if (s.in_pair_flow()) {
+                        draw_pair_page(s, mut v)
+                    } else if (s.switcher_open) {
+                        draw_switcher(s, mut v)
+                    } else if (s.settings_open) {
                         draw_settings(s, mut v)
                     } else {
                         match s.tab {
@@ -120,16 +139,68 @@ impl ui.App<Msg> for RemoteState {
             }
             .OpenSettings => {
                 s.settings_open = true
+                s.switcher_open = false
+                s.adding_pc = false
+                s.remove_ask = ""
                 s.out.buzz("tick", hap)
             }
             .CloseSettings => {
                 s.settings_open = false
-                s.unpair_ask = false
+                s.remove_ask = ""
                 s.out.buzz("tick", hap)
             }
+            .OpenSwitcher => {
+                s.switcher_open = true
+                s.settings_open = false
+                s.adding_pc = false
+                s.out.buzz("tick", hap)
+            }
+            .CloseSwitcher => {
+                s.switcher_open = false
+                s.out.buzz("tick", hap)
+            }
+            .StartAddPc => {
+                s.adding_pc = true
+                s.switcher_open = false
+                s.manual_open = false
+                s.remove_ask = ""
+                s.fields.write("pair_url", "")
+                s.fields.write("pair_code", "")
+                s.out.send_raw(bridge_action_json("clear_pair_error"))
+                s.out.buzz("tick", hap)
+            }
+            .CancelAddPc => {
+                s.adding_pc = false
+                s.manual_open = false
+                s.out.send_raw(bridge_action_json("clear_pair_error"))
+                s.out.buzz("tick", hap)
+            }
+            .SelectPc { id } => {
+                let same = id == s.conn.active_id
+                s.switcher_open = false
+                s.settings_open = false
+                s.remove_ask = ""
+                if (!same || !s.connected()) {
+                    s.out.send_raw(bridge_pc_json("select_pc", id))
+                    s.out.buzz("ws", hap)
+                } else {
+                    s.out.buzz("tick", hap)
+                }
+            }
             .ShowManual => { s.manual_open = true }
-            .AskUnpair => { s.unpair_ask = true }
-            .KeepPaired => { s.unpair_ask = false }
+            .AskRemovePc { id } => {
+                s.remove_ask = id.clone()
+                s.out.buzz("tick", hap)
+            }
+            .KeepPc => {
+                s.remove_ask = ""
+                s.out.buzz("tick", hap)
+            }
+            .RemovePc { id } => {
+                s.remove_ask = ""
+                s.out.send_raw(bridge_pc_json("remove_pc", id))
+                s.out.buzz("hold", hap)
+            }
             .ClickBtn { btn } => {
                 s.out.send_cmd(remote_proto.RemoteCommand.click(btn))
                 s.out.buzz("click", hap)
@@ -230,11 +301,6 @@ impl ui.App<Msg> for RemoteState {
             .Reconnect => {
                 s.out.send_raw(bridge_action_json("reconnect"))
                 s.out.buzz("tick", hap)
-            }
-            .Unpair => {
-                s.unpair_ask = false
-                s.out.send_raw(bridge_action_json("unpair"))
-                s.out.buzz("hold", hap)
             }
             .PickTheme { theme } => {
                 s.prefs.theme = theme_wire(theme)

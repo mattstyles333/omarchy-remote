@@ -6,10 +6,11 @@ import android.os.Looper
 import android.os.SystemClock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
@@ -29,6 +30,7 @@ import kotlin.math.min
 
 /**
  * OkHttp HTTPS + WebSocket client for Omarchy Remote.
+ * Supports multiple paired PCs with instant switching.
  * Never logs device tokens, pairing codes, typed text, or clipboard contents.
  */
 class RemoteClient(
@@ -36,6 +38,7 @@ class RemoteClient(
     private val onConn: (JsonObject) -> Unit,
     private val onState: (String) -> Unit,
     private val onClipboard: (String) -> Unit,
+    private val onResetHost: () -> Unit = {},
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
@@ -62,8 +65,16 @@ class RemoteClient(
     @Volatile
     private var latencyMs = 0L
 
+    @Volatile
+    private var pairBusy = false
+
+    @Volatile
+    private var pairError = ""
+
+    private var pairAttempt = 0L
     private var backoffMs = 1_000L
     private var lastPingSentAt = 0L
+
     // Pointer and scroll travel not yet sent: added up between frames, never dropped.
     private var moveX = 0
     private var moveY = 0
@@ -96,7 +107,7 @@ class RemoteClient(
     }
 
     val isPairing: Boolean
-        get() = status == "pairing"
+        get() = pairBusy
 
     val isConnecting: Boolean
         get() = status == "connecting"
@@ -109,13 +120,32 @@ class RemoteClient(
         main.post { emitConn("error", msg) }
     }
 
+    fun reportPairError(msg: String) {
+        main.post {
+            pairBusy = false
+            pairError = msg
+            emitConn(status, lastError)
+        }
+    }
+
+    fun clearPairError() {
+        main.post {
+            pairError = ""
+            emitConn(status, lastError)
+        }
+    }
+
     fun pair(rawUrl: String, pairCode: String, deviceName: String = defaultDeviceName()) {
         val baseUrl = normalizeBaseUrl(rawUrl)
         if (baseUrl.isBlank() || pairCode.isBlank()) {
-            emitConn("error", "Missing URL or pair code")
+            reportPairError("Missing URL or pair code")
             return
         }
-        emitConn("pairing", "")
+        val attempt = ++pairAttempt
+        pairBusy = true
+        pairError = ""
+        emitConn(status, lastError)
+
         val body = buildJsonObject {
             put("pair_code", pairCode.trim())
             put("device_name", deviceName)
@@ -129,7 +159,12 @@ class RemoteClient(
         client.newCall(request).enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
                 val reason = e.message?.takeIf { it.isNotBlank() } ?: "network error"
-                main.post { emitConn("error", "Cannot reach PC: $reason") }
+                main.post {
+                    if (attempt != pairAttempt) return@post
+                    pairBusy = false
+                    pairError = "Cannot reach PC: $reason"
+                    emitConn(status, lastError)
+                }
             }
 
             override fun onResponse(call: Call, response: Response) {
@@ -147,17 +182,62 @@ class RemoteClient(
                     }
 
                     main.post {
+                        if (attempt != pairAttempt) return@post
+                        pairBusy = false
                         if (res.isSuccessful && ok && token.isNotBlank()) {
+                            pairError = ""
+                            resetConnectionForSwitch()
                             prefs.savePairing(baseUrl, id, token, host)
-                            backoffMs = 1_000L
+                            onResetHost()
                             connect()
                         } else {
-                            emitConn("error", err)
+                            pairError = err
+                            emitConn(status, lastError)
                         }
                     }
                 }
             }
         })
+    }
+
+    fun selectPc(pcId: String) {
+        if (pcId == prefs.activePcId) {
+            if (prefs.isPaired && status != "connected" && status != "connecting") {
+                connect()
+            } else {
+                pushCurrentConn()
+            }
+            return
+        }
+        resetConnectionForSwitch()
+        if (!prefs.selectPc(pcId)) {
+            pushCurrentConn()
+            return
+        }
+        onResetHost()
+        connect()
+    }
+
+    fun removePc(pcId: String) {
+        val wasActive = pcId == prefs.activePcId
+        if (wasActive) {
+            resetConnectionForSwitch()
+        }
+        if (!prefs.removePc(pcId)) {
+            pushCurrentConn()
+            return
+        }
+        if (wasActive) {
+            onResetHost()
+            if (prefs.isPaired) {
+                connect()
+            } else {
+                wantConnected = false
+                emitConn("disconnected", "")
+            }
+        } else {
+            emitConn(status, lastError)
+        }
     }
 
     fun connect() {
@@ -183,10 +263,37 @@ class RemoteClient(
     }
 
     fun unpair() {
-        disconnect()
-        prefs.clearPairing()
+        val cur = prefs.activePcId
+        if (cur.isNotBlank()) {
+            removePc(cur)
+        } else {
+            disconnect()
+            prefs.clearPairing()
+            latencyMs = 0L
+            onResetHost()
+            emitConn("disconnected", "")
+        }
+    }
+
+    private fun resetConnectionForSwitch() {
+        flushTravel()
+        releaseHeld()
+        main.removeCallbacks(reconnectRunnable)
+        main.removeCallbacks(pingRunnable)
+        main.removeCallbacks(travelRunnable)
+        travelScheduled = false
+        moveX = 0
+        moveY = 0
+        scrollX = 0
+        scrollY = 0
+        ws?.close(1000, "switch pc")
+        ws = null
+        heldButton = null
+        releaseOwed = null
+        pendingClipPull = false
         latencyMs = 0L
-        emitConn("disconnected", "")
+        backoffMs = 1_000L
+        lastPingSentAt = 0L
     }
 
     fun sendCommand(cmd: JsonObject, expectClipboard: Boolean = false) {
@@ -288,6 +395,11 @@ class RemoteClient(
     }
 
     private fun openWebSocket() {
+        val target = prefs.activePc ?: run {
+            wantConnected = false
+            emitConn("disconnected", "")
+            return
+        }
         // The old socket may be dead without knowing it, so say it again once the new one is open.
         releaseOwed = heldButton ?: releaseOwed
         releaseHeld()
@@ -295,12 +407,13 @@ class RemoteClient(
         ws = null
         main.removeCallbacks(pingRunnable)
 
-        val wsUrl = toWsUrl(prefs.url) + "/v1/ws"
+        val wsUrl = toWsUrl(target.url) + "/v1/ws"
+        val targetPcId = target.id
         emitConn("connecting", "")
 
         val request = Request.Builder()
             .url(wsUrl)
-            .header("Authorization", "Bearer ${prefs.deviceToken}")
+            .header("Authorization", "Bearer ${target.deviceToken}")
             .build()
 
         ws = client.newWebSocket(request, object : WebSocketListener() {
@@ -316,7 +429,8 @@ class RemoteClient(
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                handleServerEvent(text)
+                if (ws !== webSocket) return
+                handleServerEvent(text, webSocket, targetPcId)
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -363,7 +477,7 @@ class RemoteClient(
         })
     }
 
-    private fun handleServerEvent(raw: String) {
+    private fun handleServerEvent(raw: String, source: WebSocket, sourcePcId: String) {
         val obj = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return
         val kind = obj["kind"]?.jsonPrimitive?.contentOrNull.orEmpty()
         when (kind) {
@@ -372,23 +486,33 @@ class RemoteClient(
                 if (stateEl is JsonObject) {
                     val stateStr = stateEl.toString()
                     val host = stateEl["host"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                    if (host.isNotBlank() && host != prefs.hostName) {
-                        prefs.hostName = host
+                    main.post {
+                        if (ws !== source || prefs.activePcId != sourcePcId) return@post
+                        if (host.isNotBlank() && host != prefs.hostName) {
+                            prefs.hostName = host
+                            emitConn(status, lastError)
+                        }
+                        onState(stateStr)
                     }
-                    main.post { onState(stateStr) }
                 }
             }
 
             "clipboard" -> {
                 val text = obj["text"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                main.post { onClipboard(text) }
+                main.post {
+                    if (ws !== source || prefs.activePcId != sourcePcId) return@post
+                    onClipboard(text)
+                }
             }
 
             "pong" -> {
                 val ts = obj["ts"]?.jsonPrimitive?.longOrNull ?: lastPingSentAt
                 if (ts > 0L) {
-                    latencyMs = (System.currentTimeMillis() - ts).coerceAtLeast(0L)
-                    main.post { emitConn(status, lastError) }
+                    main.post {
+                        if (ws !== source || prefs.activePcId != sourcePcId) return@post
+                        latencyMs = (System.currentTimeMillis() - ts).coerceAtLeast(0L)
+                        emitConn(status, lastError)
+                    }
                 }
             }
 
@@ -396,9 +520,10 @@ class RemoteClient(
                 val err = obj["error"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 if (err.isNotBlank()) {
                     main.post {
+                        if (ws !== source || prefs.activePcId != sourcePcId) return@post
                         emitConn(status, err)
                         main.postDelayed(
-                            { if (lastError == err && status == "connected") emitConn(status, "") },
+                            { if (ws === source && lastError == err && status == "connected") emitConn(status, "") },
                             ERROR_SHOWN_MS,
                         )
                     }
@@ -408,10 +533,11 @@ class RemoteClient(
     }
 
     private fun postCommandFallback(payload: String, expectClipboard: Boolean) {
-        val baseUrl = prefs.url
+        val target = prefs.activePc ?: return
+        val expectedPcId = target.id
         val request = Request.Builder()
-            .url("$baseUrl/v1/cmd")
-            .header("Authorization", "Bearer ${prefs.deviceToken}")
+            .url("${target.url}/v1/cmd")
+            .header("Authorization", "Bearer ${target.deviceToken}")
             .post(payload.toRequestBody(jsonMedia))
             .build()
 
@@ -424,7 +550,10 @@ class RemoteClient(
                     val raw = res.body.string()
                     val obj = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return
                     val text = obj["text"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                    main.post { onClipboard(text) }
+                    main.post {
+                        if (prefs.activePcId != expectedPcId) return@post
+                        onClipboard(text)
+                    }
                 }
             }
         })
@@ -440,13 +569,28 @@ class RemoteClient(
     private fun emitConn(newStatus: String, error: String) {
         status = newStatus
         lastError = error
+        val pcsArray = buildJsonArray {
+            for (pc in prefs.pairedPcs()) {
+                add(
+                    buildJsonObject {
+                        put("id", pc.id)
+                        put("host", pc.hostName)
+                        put("url", pc.url)
+                    },
+                )
+            }
+        }
         val payload = buildJsonObject {
             put("status", newStatus)
+            put("active_id", prefs.activePcId)
             put("host", prefs.hostName)
             put("url", prefs.url)
             put("latency_ms", latencyMs)
             put("error", error)
             put("paired", prefs.isPaired)
+            put("pair_busy", pairBusy)
+            put("pair_error", pairError)
+            put("pcs", pcsArray)
         }
         onConn(payload)
     }

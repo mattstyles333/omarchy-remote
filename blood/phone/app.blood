@@ -80,7 +80,7 @@ pub fn event(
 
     let bytes: u32 = if (app.field() is .Some((i, _))) { app.state.fields.budget(i) } else { 0u32 }
     let wait: u32 = if (app.turning) { ui.android.REQ_WANTS_FRAME } else { 0u32 }
-    let back: u32 = if (app.state.settings_open) { ui.android.REQ_BACK } else { 0u32 }
+    let back: u32 = if (app.state.can_go_back()) { ui.android.REQ_BACK } else { 0u32 }
     let handled: u32 = if (app.backed) { ui.android.REQ_HANDLED } else { 0u32 }
     let capture: u32 = if (app.state.pad.active) { ui.android.REQ_CAPTURE } else { 0u32 }
     app.surface.requests(bytes, false) | wait | back | handled | capture
@@ -159,15 +159,23 @@ priv fn App.take(mut app: App, handle: u64, ev: ui.engine.HostEvent, data: [u8])
         return
     }
 
-    if (ev.kind == KEY_EVENT && ev.a == KEY_BACK && app.state.settings_open) {
-        app.state.settings_open = false
-        app.state.unpair_ask = false
+    if (ev.kind == KEY_EVENT && ev.a == KEY_BACK && app.state.can_go_back()) {
+        if (app.state.adding_pc) {
+            app.state.adding_pc = false
+            app.state.manual_open = false
+            app.state.out.send_raw(bridge_action_json("clear_pair_error"))
+        } else if (app.state.switcher_open) {
+            app.state.switcher_open = false
+        } else if (app.state.settings_open) {
+            app.state.settings_open = false
+            app.state.remove_ask = ""
+        }
         app.backed = true
         app.surface.inner.window.invalidate()
         return
     }
 
-    if (ev.kind == ui.engine.EV_DOWN && app.state.tab == .Trackpad && !app.state.settings_open && !app.state.pairing()) {
+    if (ev.kind == ui.engine.EV_DOWN && app.state.tab == .Trackpad && !app.state.modal_open()) {
         let x = ev.a.to_f32() / 16.0
         let y = ev.b.to_f32() / 16.0
         if (app.surface.inner.window.rect_of(pad_surface_id()) is .Some(r)) {
@@ -216,7 +224,7 @@ priv fn App.take(mut app: App, handle: u64, ev: ui.engine.HostEvent, data: [u8])
     }
 
     ui.android.route(mut app.surface.inner.window, mut app.state, ev)
-    if (app.state.pad.active && (app.state.tab != .Trackpad || app.state.settings_open || app.state.pairing())) {
+    if (app.state.pad.active && (app.state.tab != .Trackpad || app.state.modal_open())) {
         app.state.pad.cancel(mut app.state.out)
         app.surface.inner.window.invalidate()
     }
@@ -233,11 +241,33 @@ priv fn App.hear(mut app: App, code: i32, data: [u8], now_ns: u64) {
     if (code == SLICE_CONN) {
         let conn = try { std.json.decode<remote_proto.ConnStatus>(raw)? } catch { _ => return }
         let was_paired = app.state.conn.paired
+        let was_pair_busy = app.state.conn.pair_busy
+        let prev_id = app.state.conn.active_id.clone()
         app.state.conn = conn
         app.state.seen_conn = true
-        if (!was_paired && app.state.conn.paired) {
+        let switched = app.state.conn.active_id != prev_id
+        if (switched) {
+            app.state.host = remote_proto.HostState {}
+            app.state.clipboard = ""
+            app.state.pending_ws = 0
+            app.state.level_drag = .None
+            app.state.pad.cancel(mut app.state.out)
+            app.state.remove_ask = ""
+        }
+        let pair_finished = was_pair_busy && !app.state.conn.pair_busy && app.state.conn.pair_error == "" && app.state.conn.paired
+        if ((!was_paired && app.state.conn.paired) || (app.state.adding_pc && (pair_finished || (switched && app.state.conn.paired)))) {
+            app.state.adding_pc = false
+            app.state.switcher_open = false
             app.state.settings_open = false
+            app.state.manual_open = false
+            app.state.remove_ask = ""
             app.state.tab = .Trackpad
+        }
+        if (!app.state.conn.paired) {
+            app.state.adding_pc = false
+            app.state.switcher_open = false
+            app.state.settings_open = false
+            app.state.remove_ask = ""
         }
         if (!app.state.connected() || app.state.pairing()) {
             app.state.pad.cancel(mut app.state.out)
@@ -365,7 +395,7 @@ priv fn App.tick(mut app: App, handle: u64, ev: ui.engine.HostEvent) needs { Hos
     }
 
     // Kotlin reads two and three finger gestures inside this rect; it is empty while the pad is not on screen.
-    let shown = app.state.tab == .Trackpad && !app.state.settings_open && !app.state.pairing()
+    let shown = app.state.tab == .Trackpad && !app.state.modal_open()
     let next_rect: u64 = if (shown) {
         if (app.surface.inner.window.rect_of(pad_surface_id()) is .Some(r)) {
             pack_rect(r.x, r.y, r.w, r.h)

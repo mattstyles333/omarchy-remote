@@ -11,6 +11,7 @@ Control your Omarchy PC from your Android phone over OpenTunnel with QR pairing.
 - **Clipboard share:** push and pull clipboard text
 - **Safe power actions:** hold-to-confirm Lock, Display Off, and Sleep
 - **Themes:** Signal, Land, and Glass Blood UI themes
+- **Multiple PCs:** pair and switch between multiple Omarchy computers from the top bar or Settings
 - **Zero-config TLS:** OpenTunnel blind TLS forwarding + QR pairing
 
 ## Download Android APK

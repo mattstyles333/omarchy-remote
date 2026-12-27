@@ -2,7 +2,7 @@
 namespace remote_ui
 
 @derive(Copy, Eq)
-pub enum Icon { Pad, Keys, Media, Windows, Gear, Back, Play, Pause, Prev, Next, Up, Down, Left, Right }
+pub enum Icon { Pad, Keys, Media, Windows, Gear, Back, Play, Pause, Prev, Next, Up, Down, Left, Right, ChevronDown, Plus, Check }
 
 priv fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x, y) }
 
@@ -84,6 +84,18 @@ priv fn paint(mut c: ui.canvas.Ctx, icon: Icon, ink: ui.Color, k: f32) {
         .Right => {
             c.line(at(9.0, 6.0, k), at(15.0, 12.0, k), s)
             c.line(at(15.0, 12.0, k), at(9.0, 18.0, k), s)
+        }
+        .ChevronDown => {
+            c.line(at(7.0, 10.0, k), at(12.0, 15.0, k), s)
+            c.line(at(12.0, 15.0, k), at(17.0, 10.0, k), s)
+        }
+        .Plus => {
+            c.line(at(12.0, 5.0, k), at(12.0, 19.0, k), s)
+            c.line(at(5.0, 12.0, k), at(19.0, 12.0, k), s)
+        }
+        .Check => {
+            c.line(at(5.5, 12.5, k), at(10.0, 17.0, k), s)
+            c.line(at(10.0, 17.0, k), at(18.5, 7.5, k), s)
         }
     }
 }
