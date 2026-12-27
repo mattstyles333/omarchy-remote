@@ -172,7 +172,8 @@ class MainActivity : Activity() {
                         scrollCarryX = 0f
                         scrollCarryY = 0f
                         // Cancel BloodView's single-finger drag so it doesn't move the cursor during scroll.
-                        val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
+                        // One pointer only: BloodView takes a two-pointer event for a pinch and would keep a drag held.
+                        val cancel = MotionEvent.obtain(ev.downTime, ev.eventTime, MotionEvent.ACTION_CANCEL, ev.x, ev.y, ev.metaState)
                         view.dispatchTouchEvent(cancel)
                         cancel.recycle()
                     }

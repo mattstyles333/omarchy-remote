@@ -223,7 +223,7 @@ pub fn AuthState.current_pair(mut s: AuthState) -> Option<(ActivePair, i64)> nee
 pub fn AuthState.redeem_pair(mut s: AuthState, code: str, device_name: str, host: str) -> remote_proto.PairResponse needs { Pc } {
     let now = now_unix()
     let trimmed = code.trim()
-    let valid = match s.active_pair {
+    let valid = !trimmed.is_empty() && match s.active_pair {
         .Some(ap) => now < ap.expires_at && constant_time_eq(ap.code, trimmed)
         .None => false
     }

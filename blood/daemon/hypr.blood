@@ -26,13 +26,14 @@ priv fn Hypr.open(h: Hypr, sig: str) -> Option<std.os.Fd> needs { std.os.Libc } 
 
 priv fn Hypr.adopt(mut h: Hypr, sig: str) needs { std.sys.Fs } {
     h.sig = sig.clone()
+    h.display = ""
     // hyprland.lock: process id on line 1, Wayland socket name on line 2.
     let lock = std.sys.Fs.read_text("${h.runtime_dir}/hypr/$sig/hyprland.lock") catch {
-        std.sys.IoError { .. } => "",
-        std.Malformed { .. } => "",
+        std.sys.IoError { .. } => return,
+        std.Malformed { .. } => return,
     }
     let lines = lock.split("\n")
-    h.display = if lines.len() >= 2 { lines[1].trim().clone() } else { "" }
+    if lines.len() >= 2 { h.display = lines[1].trim().clone() }
 }
 
 /// Instance directories are named <commit>_<start time>_<random>.
@@ -50,7 +51,11 @@ priv fn start_time(sig: str) -> u64 {
 priv fn Hypr.connect(mut h: Hypr) -> Option<std.os.Fd> needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
     if h.runtime_dir.is_empty() { return .None }
     if !h.sig.is_empty() {
-        if h.open(h.sig) is .Some(fd) { return .Some(move fd) }
+        if h.open(h.sig) is .Some(fd) {
+            // The lock file may have been missing or half written the first time.
+            if h.display.is_empty() { h.adopt(h.sig.clone()) }
+            return .Some(move fd)
+        }
     }
     if std.sys.Env.var_non_empty("HYPRLAND_INSTANCE_SIGNATURE") is .Some(sig) {
         if h.open(sig) is .Some(fd) {

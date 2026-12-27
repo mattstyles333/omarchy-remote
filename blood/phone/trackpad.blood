@@ -90,7 +90,7 @@ pub fn draw_trackpad(s: RemoteState, mut v: ui.View<Msg>) {
             v.col("words", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center, pad: ui.Insets.all(28.0) }) { mut v =>
                 if (none) {
                     let st = v.style(ui.Style { color: .Some(look.ink), font: look.font(.Body, .Center) })
-                    v.text_box("none", "Your PC isn't letting Omarchy Remote move the cursor. Run omarchy-remote-setup on the PC.", .Fill, .Hug, st)
+                    v.text_box("none", "The cursor can't move yet. Log in on your PC, or update Omarchy Remote there.", .Fill, .Hug, st)
                 } else if (!s.pad.used) {
                     let st = v.style(ui.Style { color: .Some(look.soft), font: look.font(.Meta, .Center) })
                     v.text_box("hint", "Tap to click. Tap, then drag to hold. Two fingers scroll, three switch workspace.", .Fill, .Hug, st)

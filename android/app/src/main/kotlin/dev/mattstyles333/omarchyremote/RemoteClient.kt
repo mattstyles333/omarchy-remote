@@ -217,7 +217,8 @@ class RemoteClient(
         if (op == "btn_up") heldButton = null
 
         val payload = cmd.toString()
-        if (ws?.send(payload) == true && status == "connected") {
+        // Status first: a socket still connecting queues what it is given, and the fallback would send it again.
+        if (status == "connected" && ws?.send(payload) == true) {
             if (op == "btn_down") heldButton = button
             return
         }
@@ -233,7 +234,7 @@ class RemoteClient(
         val button = heldButton ?: return
         heldButton = null
         val payload = buttonUp(button)
-        if (ws?.send(payload) != true || status != "connected") {
+        if (status != "connected" || ws?.send(payload) != true) {
             releaseOwed = button
             postCommandFallback(payload, false)
         }

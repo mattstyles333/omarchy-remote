@@ -86,6 +86,8 @@ priv struct Conn {
     is_ws: bool
     device_id: str
     idle_ticks: u32
+    /// This phone has a mouse button pressed.
+    holding: bool
 }
 
 pub struct Server {
@@ -330,6 +332,7 @@ priv fn accept_loop(listener: std.os.Fd, mut conns: Vec<Conn>) needs { std.sys.N
             is_ws: false
             device_id: ""
             idle_ticks: 0
+            holding: false
         })
     }
 }
@@ -532,6 +535,7 @@ priv fn handle_admin_request(
         let old = std.mem.take(mut pub_conns)
         old.drain_with { move c =>
             if c.device_id == req.id {
+                if c.holding { ctrl.release_buttons() }
                 std.sys.Net.close_quiet(move c.fd)
             } else {
                 kept.push(move c)
@@ -569,6 +573,7 @@ priv fn handle_admin_request(
         let old = std.mem.take(mut pub_conns)
         old.drain_with { move c =>
             if c.is_ws {
+                if c.holding { ctrl.release_buttons() }
                 std.sys.Net.close_quiet(move c.fd)
             } else {
                 kept.push(move c)
@@ -643,6 +648,8 @@ priv fn advance_ws_read(
                             }
                             queue_ws_bytes(mut conn, encode_ws_text(remote_proto.encode_event(ev)))
                         } else if !cmd.op.is_empty() {
+                            if cmd.op == "btn_down" { conn.holding = true }
+                            if cmd.op == "btn_up" { conn.holding = false }
                             let (resp, m) = ctrl.exec_cmd(cmd)
                             if m {
                                 mutated = true
@@ -682,7 +689,6 @@ pub fn Server.poll_once(
         if conn.is_ws {
             let (ws_alive, m) = advance_ws_read(mut conn, mut ctrl)
             alive = ws_alive
-            if !ws_alive { ctrl.release_buttons() }
             if m { any_mutated = true; did_work = true }
         } else if conn.responding {
             alive = flush_tx(mut conn)
@@ -755,6 +761,7 @@ pub fn Server.poll_once(
         if alive {
             pub_kept.push(move conn)
         } else {
+            if conn.holding { ctrl.release_buttons() }
             std.sys.Net.close_quiet(move conn.fd)
         }
     }

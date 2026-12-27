@@ -24,12 +24,12 @@ pub fn hostname() -> str needs { std.sys.Env } {
     if name.is_empty() { "omarchy" } else { name }
 }
 
-pub fn set_mode(path: str, mode: u32) needs { std.os.Libc } {
+pub fn set_mode(path: str, mode: u32) needs { std.os.Libc, std.sys.Stdio } {
     let fd = std.os.open(path, 0, 0) catch {
         std.os.Errno { .. } => return,
     }
     std.os.fchmod(fd.borrow().raw_fd(), mode) catch {
-        std.os.Errno { .. } => {},
+        std.os.Errno { code } => std.sys.Stdio.eprintln("omarchy-remoted: cannot make $path private (errno $code)"),
     }
     std.os.close_quiet(move fd)
 }
