@@ -36,7 +36,7 @@ jobs:
               echo "::error::Tag ${GITHUB_REF_NAME} does not match versionName ${name} in android/app/build.gradle.kts"
               exit 1
             fi
-            git fetch --depth=1 origin 'refs/tags/v*:refs/tags/v*'
+            git fetch --force --depth=1 origin '+refs/tags/v*:refs/tags/v*'
             for tag in $(git tag -l 'v*'); do
               [[ "$tag" != "${GITHUB_REF_NAME}" ]] || continue
               gradle_file="$(git show "${tag}:android/app/build.gradle.kts" 2>/dev/null)" || continue
@@ -115,12 +115,19 @@ jobs:
         run: rm -f "$RUNNER_TEMP/omarchy-remote-release.keystore"
 
       - name: Verify APK signature
+        env:
+          EXPECTED_CERT_SHA256: 30c5337b609a13795620a9142681bfa7ac9c506838a07d05cf1253f687d493ea
         run: |
           set -euo pipefail
           apk="android/app/build/outputs/apk/release/app-release.apk"
           test -f "$apk"
           signer="$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
-          "$signer" verify --verbose --print-certs "$apk"
+          verify_out="$("$signer" verify --verbose --print-certs "$apk")"
+          printf '%s\n' "$verify_out"
+          if ! printf '%s\n' "$verify_out" | grep -Eiq "certificate SHA-256 digest:[[:space:]]*${EXPECTED_CERT_SHA256}"; then
+            echo "::error::APK certificate SHA-256 did not match expected release key ${EXPECTED_CERT_SHA256}"
+            exit 1
+          fi
 
       - name: Stage release artifacts
         run: |

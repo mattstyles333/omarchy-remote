@@ -42,10 +42,14 @@ The daemon talks to the running Hyprland session directly. No root access, `ydot
 
 ## Reloading the Omarchy shell
 
-After updating or re-enabling the plugin:
+After updating or re-abling the plugin:
 
 ```bash
 omarchy plugin enable mattstyles333.remote
 ```
 
 If the bar icon does not refresh, restart the Omarchy shell from your session menu or reload Quickshell.
+
+## Android APK says "package conflicts with an existing package"
+
+Releases `v0.4.0` and earlier were signed with ephemeral debug keys. Uninstall the older app once, install `v0.4.1` or newer, and pair again. From `v0.4.1` onward, releases share a persistent signing key so updates install in place without uninstalling.
