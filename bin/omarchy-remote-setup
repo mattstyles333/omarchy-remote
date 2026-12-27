@@ -171,6 +171,8 @@ if command -v systemctl >/dev/null 2>&1; then
   systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS PATH 2>/dev/null || true
   systemctl --user daemon-reload || true
   echo "==> Enabling and starting omarchy-remoted.service"
+  systemctl --user stop omarchy-remoted.service 2>/dev/null || true
+  pkill -u "${USER:-$(id -un)}" -x omarchy-remoted 2>/dev/null || true
   systemctl --user enable --now omarchy-remoted.service
   systemctl --user restart omarchy-remoted.service
   if command -v curl >/dev/null 2>&1; then
