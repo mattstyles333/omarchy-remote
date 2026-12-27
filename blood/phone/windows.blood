@@ -83,22 +83,10 @@ pub fn draw_windows(s: RemoteState, mut v: ui.View<Msg>) {
 }
 
 pub fn handle_power_hold(mut s: RemoteState, step: kit.HoldStep, mut cmds: ui.Cmds<Msg>) {
-    match step {
-        .Down { id, item } => {
-            s.hold.id = id
-            s.hold.item = item
-            cmds.after(std.time.millis(kit.HOLD_MS), .PowerHold(.Due { turn: 0u32 }))
-        }
-        .Drop => { s.hold.id = ui.NO_KEY }
-        .Due { turn: _ } => {
-            if (s.hold.id.is_none()) { return }
-            let item = s.hold.item
-            s.hold.id = ui.NO_KEY
-            s.out.buzz("hold", s.prefs.haptics)
-            if (item == HOLD_LOCK) { s.out.send_cmd(remote_proto.RemoteCommand.power("lock")) }
-            else if (item == HOLD_DPMS_OFF) { s.out.send_cmd(remote_proto.RemoteCommand.power("dpms_off")) }
-            else if (item == HOLD_SUSPEND) { s.out.send_cmd(remote_proto.RemoteCommand.power("suspend")) }
-        }
-        .Tap { id: _, item: _ } => { s.hold.id = ui.NO_KEY }
-    }
+    let shown = s.tab == .Windows && !s.settings_open && !s.pairing()
+    let .Some(item) = s.hold.on(step, s.now_ns, mut cmds, |_| shown, |st| Msg.PowerHold(st)) else { return }
+    s.out.buzz("hold", s.prefs.haptics)
+    if (item == HOLD_LOCK) { s.out.send_cmd(remote_proto.RemoteCommand.power("lock")) }
+    else if (item == HOLD_DPMS_OFF) { s.out.send_cmd(remote_proto.RemoteCommand.power("dpms_off")) }
+    else if (item == HOLD_SUSPEND) { s.out.send_cmd(remote_proto.RemoteCommand.power("suspend")) }
 }

@@ -98,6 +98,9 @@ class RemoteClient(
     val isPairing: Boolean
         get() = status == "pairing"
 
+    val isConnecting: Boolean
+        get() = status == "connecting"
+
     fun pushCurrentConn() {
         emitConn(status, lastError)
     }

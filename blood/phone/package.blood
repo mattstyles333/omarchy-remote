@@ -18,7 +18,6 @@ Package {
     ffi: Ffi {
         symbols: [
             "JNI_OnLoad",
-            "Java_dev_mattstyles333_omarchyremote_Bridge_padRect",
             "blood_android_open",
             "blood_android_close",
             "blood_android_event",

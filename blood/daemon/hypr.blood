@@ -13,8 +13,9 @@ pub struct Hypr {
     display: str
 }
 
-pub fn Hypr.new() -> Hypr needs { std.sys.Env } {
-    Hypr { runtime_dir: std.sys.Env.var_non_empty("XDG_RUNTIME_DIR") ?? "", sig: "", display: "" }
+pub fn Hypr.new() -> Hypr needs { std.sys.Env, FdSys } {
+    let dir = std.sys.Env.var_non_empty("XDG_RUNTIME_DIR") ?? "/run/user/${FdSys.getuid()}"
+    Hypr { runtime_dir: dir, sig: "", display: "" }
 }
 
 priv fn Hypr.open(h: Hypr, sig: str) -> Option<std.os.Fd> needs { std.os.Libc } {
@@ -24,16 +25,58 @@ priv fn Hypr.open(h: Hypr, sig: str) -> Option<std.os.Fd> needs { std.os.Libc } 
     .Some(move fd)
 }
 
-priv fn Hypr.adopt(mut h: Hypr, sig: str) needs { std.sys.Fs } {
+priv fn Hypr.socket_path(h: Hypr, name: str) -> str {
+    if name.starts_with("/") { name.clone() } else { "${h.runtime_dir}/$name" }
+}
+
+priv fn Hypr.can_reach_display(h: Hypr, name: str) -> bool needs { std.os.Libc } {
+    if name.is_empty() { return false }
+    let fd = std.os.unix_connect(h.socket_path(name)) catch {
+        std.os.Errno { .. } => return false,
+    }
+    std.os.close_quiet(move fd)
+    true
+}
+
+priv fn Hypr.fallback_display(h: Hypr) -> str needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
+    if std.sys.Env.var_non_empty("WAYLAND_DISPLAY") is .Some(env_disp) {
+        if h.can_reach_display(env_disp) { return env_disp }
+    }
+    if h.runtime_dir.is_empty() { return "" }
+    let entries = std.sys.Fs.list(h.runtime_dir) catch {
+        std.sys.IoError { .. } => return "",
+    }
+    entries.sort_by_key { e => e.name.clone() }
+    for e in entries {
+        if e.name.starts_with("wayland-") && !e.name.ends_with(".lock") {
+            if h.can_reach_display(e.name) { return e.name.clone() }
+        }
+    }
+    ""
+}
+
+priv fn Hypr.adopt(mut h: Hypr, sig: str) needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
     h.sig = sig.clone()
     h.display = ""
     // hyprland.lock: process id on line 1, Wayland socket name on line 2.
     let lock = std.sys.Fs.read_text("${h.runtime_dir}/hypr/$sig/hyprland.lock") catch {
-        std.sys.IoError { .. } => return,
-        std.Malformed { .. } => return,
+        std.sys.IoError { .. } => {
+            h.display = h.fallback_display()
+            return
+        },
+        std.Malformed { .. } => {
+            h.display = h.fallback_display()
+            return
+        },
     }
     let lines = lock.split("\n")
-    if lines.len() >= 2 { h.display = lines[1].trim().clone() }
+    if lines.len() >= 2 {
+        let cand = lines[1].trim()
+        if h.can_reach_display(cand) { h.display = cand }
+    }
+    if h.display.is_empty() {
+        h.display = h.fallback_display()
+    }
 }
 
 /// Instance directories are named <commit>_<start time>_<random>.
@@ -96,14 +139,16 @@ pub fn Hypr.request(mut h: Hypr, req: str) -> Option<str> needs { std.sys.Fs, st
 
 /// Path of the Wayland socket to use, if there is a session.
 pub fn Hypr.wayland_socket(mut h: Hypr) -> Option<str> needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
-    let .Some(fd) = h.connect() else { return .None }
-    std.os.close_quiet(move fd)
+    if h.connect() is .Some(fd) {
+        std.os.close_quiet(move fd)
+    }
+    if h.display.is_empty() || !h.can_reach_display(h.display) {
+        h.display = h.fallback_display()
+    }
     if h.display.is_empty() {
         .None
-    } else if h.display.starts_with("/") {
-        .Some(h.display.clone())
     } else {
-        .Some("${h.runtime_dir}/${h.display}")
+        .Some(h.socket_path(h.display))
     }
 }
 
@@ -113,11 +158,16 @@ pub fn Hypr.child_env(h: Hypr) -> Option<Vec<str>> needs { std.sys.Env } {
     if h.display.is_empty() { return .None }
     let env: Vec<str> = []
     for (k, v) in std.sys.Env.vars() {
-        if k != "WAYLAND_DISPLAY" && k != "HYPRLAND_INSTANCE_SIGNATURE" {
+        if k != "WAYLAND_DISPLAY" && k != "HYPRLAND_INSTANCE_SIGNATURE" && k != "XDG_RUNTIME_DIR" {
             env.push("$k=$v")
         }
     }
+    if !h.runtime_dir.is_empty() {
+        env.push("XDG_RUNTIME_DIR=${h.runtime_dir}")
+    }
     env.push("WAYLAND_DISPLAY=${h.display}")
-    env.push("HYPRLAND_INSTANCE_SIGNATURE=${h.sig}")
+    if !h.sig.is_empty() {
+        env.push("HYPRLAND_INSTANCE_SIGNATURE=${h.sig}")
+    }
     .Some(env)
 }

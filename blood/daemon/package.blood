@@ -3,5 +3,5 @@ Package {
     entry: "remote_daemon.main"
     deps: [Dep { name: "remote_proto", source: .Path { path: "../proto" } }]
     // No C sources: these are libc calls the standard library does not wrap.
-    ffi: Ffi { symbols: ["sendmsg", "recvmsg", "memfd_create", "mempcpy"] }
+    ffi: Ffi { symbols: ["sendmsg", "recvmsg", "memfd_create", "mempcpy", "getuid"] }
 }

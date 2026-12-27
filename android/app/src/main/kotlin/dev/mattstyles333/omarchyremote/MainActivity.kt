@@ -14,6 +14,7 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.View
 import android.widget.TextView
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
@@ -40,6 +41,12 @@ class MainActivity : Activity() {
     private lateinit var prefs: Prefs
     private lateinit var remote: RemoteClient
     private var bloodView: BloodView? = null
+
+    // Buffer external slice events posted before BloodView.onAttachedToWindow creates its worker.
+    private val pendingSlices = LinkedHashMap<Int, String>()
+    private val pendingMulti = ArrayDeque<String>()
+    private var lastStateJson: String? = null
+    private var lastClipboardJson: String? = null
 
     // Multi-finger trackpad state
     private var multiActive = false
@@ -102,6 +109,18 @@ class MainActivity : Activity() {
 
         if (libOk) {
             val view = BloodView(this)
+            view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) {
+                    pushPrefs()
+                    remote.pushCurrentConn()
+                    lastStateJson?.let { postJson(Bridge.SLICE_STATE, it) }
+                    lastClipboardJson?.let { postJson(Bridge.SLICE_CLIPBOARD, it) }
+                    flushPendingEvents()
+                    v.post { flushPendingEvents() }
+                }
+
+                override fun onViewDetachedFromWindow(v: View) = Unit
+            })
             bloodView = view
             setContentView(view)
         } else {
@@ -122,7 +141,8 @@ class MainActivity : Activity() {
         Bridge.activity = this
         pushPrefs()
         remote.pushCurrentConn()
-        if (prefs.isPaired && !remote.isPairing) {
+        flushPendingEvents()
+        if (prefs.isPaired && !remote.isPairing && !remote.isConnecting) {
             remote.connect()
         }
     }
@@ -244,6 +264,10 @@ class MainActivity : Activity() {
                 }
             }
 
+            MotionEvent.ACTION_POINTER_UP -> {
+                if (multiActive) return true
+            }
+
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 if (multiActive) {
                     if (ev.actionMasked == MotionEvent.ACTION_UP && !multiMoved && multiMaxPointers == 2) {
@@ -297,7 +321,11 @@ class MainActivity : Activity() {
 
             "reconnect" -> remote.connect()
             "disconnect" -> remote.disconnect()
-            "unpair" -> remote.unpair()
+            "unpair" -> {
+                lastStateJson = null
+                lastClipboardJson = null
+                remote.unpair()
+            }
 
             "clip_pull" -> {
                 val cmd = buildJsonObject { put("op", "clip_get") }
@@ -387,7 +415,40 @@ class MainActivity : Activity() {
     }
 
     private fun postJson(code: Int, jsonText: String) {
-        bloodView?.postEvent(code, jsonText.toByteArray(Charsets.UTF_8))
+        if (code == Bridge.SLICE_STATE) lastStateJson = jsonText
+        else if (code == Bridge.SLICE_CLIPBOARD) lastClipboardJson = jsonText
+        val view = bloodView
+        if (view != null && view.postEvent(code, jsonText.toByteArray(Charsets.UTF_8))) {
+            if (code != Bridge.SLICE_MULTI) pendingSlices.remove(code)
+            return
+        }
+        if (code == Bridge.SLICE_MULTI) {
+            if (pendingMulti.size >= MAX_PENDING_MULTI) pendingMulti.removeFirst()
+            pendingMulti.addLast(jsonText)
+        } else {
+            pendingSlices[code] = jsonText
+        }
+    }
+
+    private fun flushPendingEvents() {
+        val view = bloodView ?: return
+        if (pendingSlices.isNotEmpty()) {
+            val iter = pendingSlices.entries.iterator()
+            while (iter.hasNext()) {
+                val entry = iter.next()
+                if (!view.postEvent(entry.key, entry.value.toByteArray(Charsets.UTF_8))) {
+                    return
+                }
+                iter.remove()
+            }
+        }
+        while (pendingMulti.isNotEmpty()) {
+            val next = pendingMulti.first()
+            if (!view.postEvent(Bridge.SLICE_MULTI, next.toByteArray(Charsets.UTF_8))) {
+                return
+            }
+            pendingMulti.removeFirst()
+        }
     }
 
     private fun copyToAndroidClipboard(text: String) {
@@ -441,5 +502,6 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQ_QR_SCAN = 2001
+        private const val MAX_PENDING_MULTI = 16
     }
 }

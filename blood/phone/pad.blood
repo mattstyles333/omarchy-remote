@@ -93,3 +93,11 @@ pub fn Pad.release(mut p: Pad, mut out: Out) {
         out.send_cmd(remote_proto.RemoteCommand { op: "btn_up", btn: "left" })
     }
 }
+
+/// Cancels any active touch and lets go of a dragged button. Safe to call at any time.
+pub fn Pad.cancel(mut p: Pad, mut out: Out) {
+    p.active = false
+    p.armed = false
+    p.tap_ns = 0u64
+    p.release(mut out)
+}
