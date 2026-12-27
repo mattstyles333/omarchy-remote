@@ -1,17 +1,105 @@
-/// Pairing while unpaired; once paired, the connection and the pad's settings.
+/// Pairing (first-time or adding another computer), quick computer switcher, and settings.
 namespace remote_ui
 
-priv fn draw_unpaired(s: RemoteState, mut v: ui.View<Msg>) {
+priv fn short_host(url: str) -> str {
+    let s = url.clone()
+    if (s.starts_with("https://")) { s = s[8..s.len()].clone() }
+    else if (s.starts_with("http://")) { s = s[7..s.len()].clone() }
+    let slash = s.find("/") catch { NotFound => s.len() }
+    s[0..slash].clone()
+}
+
+priv fn pc_label(pc: remote_proto.SavedPc) -> str {
+    if (pc.host != "") { pc.host.clone() }
+    else if (pc.url != "") { short_host(pc.url) }
+    else { "Your PC" }
+}
+
+priv fn active_status_text(s: RemoteState) -> str {
+    if (s.connected() && s.conn.latency_ms > 0) {
+        "Connected · ${s.conn.latency_ms} ms"
+    } else if (s.connected()) {
+        "Connected"
+    } else if (s.conn.status == "connecting") {
+        "Connecting…"
+    } else if (s.conn.status == "error" && s.conn.error != "") {
+        s.conn.error.clone()
+    } else {
+        "Not connected"
+    }
+}
+
+priv fn active_pc_name(s: RemoteState) -> str {
+    for i in 0..s.conn.pcs.len() {
+        if (s.conn.pcs[i].id == s.conn.active_id) { return pc_label(s.conn.pcs[i]) }
+    }
+    if (s.conn.host != "") { s.conn.host.clone() } else { "this PC" }
+}
+
+priv fn pc_name_by_id(s: RemoteState, id: str) -> str {
+    for i in 0..s.conn.pcs.len() {
+        if (s.conn.pcs[i].id == id) { return pc_label(s.conn.pcs[i]) }
+    }
+    active_pc_name(s)
+}
+
+priv fn draw_pc_row(s: RemoteState, mut v: ui.View<Msg>, pc: remote_proto.SavedPc, idx: u64, show_check: bool) {
+    let look = s.look
+    let active = pc.id == s.conn.active_id
+    let name = pc_label(pc)
+    let sub = if (active) { active_status_text(s) } else { short_host(pc.url) }
+    let said = if (active) { "${name}, active, ${sub}" } else { "Switch to ${name}" }
+    let dot_col = if (s.connected()) { look.live } else if (s.conn.status == "error") { look.fail } else { look.soft }
+
+    v.stack("pc_${idx}", ui.Box { w: .Fill, h: .Hug, min_h: 64.0 }) { mut v =>
+        icon_key_base(mut v, look, said, if (active) { .Quiet } else { .Plain }, .SelectPc { id: pc.id.clone() })
+        v.row("art", ui.Box { w: .Fill, h: .Hug, min_h: 64.0, gap: 12.0, align: .Center, pad: ui.Insets { left: 10.0, right: 14.0, top: 8.0, bottom: 8.0 } }) { mut v =>
+            let mark = v.style(ui.Style { bg: .Some(if (active) { look.accent } else { ui.Color.clear() }), radius: 2.0 })
+            v.rect("mark", ui.Box { w: .Fixed { pt: 4.0 }, h: .Fixed { pt: 36.0 }, style: mark })
+            v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                v.row("top_line", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    if (active) {
+                        let dot = v.style(ui.Style { bg: .Some(dot_col), radius: 4.5 })
+                        v.rect("dot", ui.Box { w: .Fixed { pt: 9.0 }, h: .Fixed { pt: 9.0 }, style: dot })
+                    }
+                    one_line(mut v, look, "name", .Body, name, look.ink)
+                }
+                let sub_col = if (active && s.connected()) { look.live } else if (active && s.conn.status == "error") { look.fail } else { look.soft }
+                one_line(mut v, look, "sub", .Meta, sub, sub_col)
+            }
+            v.decorative()
+            if (show_check && active) {
+                icon(mut v, "check", .Check, look.accent, 20.0)
+            }
+        }
+        v.decorative()
+    }
+}
+
+priv fn draw_pair_fields(s: RemoteState, mut v: ui.View<Msg>) {
     let look = s.look
     let conn = s.conn
     let big = v.style(ui.Style { color: .Some(look.ink), font: look.font(.Title, .Center) })
-    v.spacer("top", .Fill, .Fixed { pt: std.num.max<f32>(s.height * 0.16, 24.0) })
-    v.text_box("how", "On your PC open the Remote icon in the bar, then scan the code", .Fill, .Hug, big)
+    let top_pad = if (s.adding_pc) { 20.0 } else { std.num.max<f32>(s.height * 0.14, 24.0) }
+    v.spacer("top", .Fill, .Fixed { pt: top_pad })
+    let prompt = if (s.adding_pc) {
+        "On the other PC open the Remote icon in the bar, then scan the code"
+    } else {
+        "On your PC open the Remote icon in the bar, then scan the code"
+    }
+    v.text_box("how", prompt, .Fill, .Hug, big)
     v.spacer("gap", .Fill, .Fixed { pt: 16.0 })
-    if (conn.status == "pairing") {
+    let err = if (conn.pair_error != "") {
+        conn.pair_error.clone()
+    } else if (!conn.paired) {
+        conn.error.clone()
+    } else {
+        ""
+    }
+    if (conn.pair_busy || conn.status == "pairing") {
         kit.text(mut v, look, "busy", .Body, "Pairing…", .Accent)
-    } else if (conn.error != "") {
-        kit.notice_line(mut v, look, "err", conn.error.clone(), .Fail)
+    } else if (err != "") {
+        kit.notice_line(mut v, look, "err", err, .Fail)
     }
     word_key(mut v, look, "scan", "Scan QR", .Filled, 64.0, .PairScan)
     word_key(mut v, look, "paste", "Paste link", .Quiet, 56.0, .PairPaste)
@@ -37,27 +125,64 @@ priv fn draw_unpaired(s: RemoteState, mut v: ui.View<Msg>) {
     }
 }
 
+pub fn draw_pair_page(s: RemoteState, mut v: ui.View<Msg>) {
+    v.scroll("pair_scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("pair", ui.Box { w: .Fill, h: .Hug, gap: 10.0, pad: ui.Insets { left: 16.0, top: 8.0, right: 16.0, bottom: 24.0 } }) { mut v =>
+            draw_pair_fields(s, mut v)
+        }
+    }
+}
+
+pub fn draw_switcher(s: RemoteState, mut v: ui.View<Msg>) {
+    let look = s.look
+    v.scroll("switcher_scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("switcher", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets { left: 16.0, top: 8.0, right: 16.0, bottom: 24.0 } }) { mut v =>
+            if (s.conn.pcs.len() > 0) {
+                for i in 0..s.conn.pcs.len() {
+                    draw_pc_row(s, mut v, s.conn.pcs[i], i, true)
+                }
+            }
+            v.spacer("gap_add", .Fill, .Fixed { pt: 8.0 })
+            word_key(mut v, look, "add_pc", "Add computer", .Filled, 56.0, .StartAddPc)
+            word_key(mut v, look, "manage", "Manage in Settings", .Plain, 48.0, .OpenSettings)
+        }
+    }
+}
+
 priv fn draw_paired(s: RemoteState, mut v: ui.View<Msg>) {
     let look = s.look
     let conn = s.conn
-    let host = if (conn.host != "") { conn.host.clone() } else { "Your PC" }
-    one_line(mut v, look, "host", .Title, host, look.ink)
-    let status = if (s.connected()) { "Connected" } else if (conn.status == "connecting") { "Connecting…" } else { "Not connected" }
-    kit.text(mut v, look, "status", .Body, status, if (s.connected()) { .Live } else { .Soft })
+    let multi = conn.pcs.len() > 1
+
+    if (conn.pcs.len() > 0) {
+        kit.text(mut v, look, "pcs_label", .Meta, if (multi) { "Computers" } else { "Computer" }, .Soft)
+        for i in 0..conn.pcs.len() {
+            draw_pc_row(s, mut v, conn.pcs[i], i, multi)
+        }
+    } else {
+        let host = if (conn.host != "") { conn.host.clone() } else { "Your PC" }
+        one_line(mut v, look, "host", .Title, host, look.ink)
+        kit.text(mut v, look, "status", .Body, active_status_text(s), if (s.connected()) { .Live } else { .Soft })
+    }
+
     if (conn.error != "") {
         kit.notice_line(mut v, look, "err", conn.error.clone(), .Fail)
     }
-    if (s.unpair_ask) {
-        kit.text(mut v, look, "ask", .Body, "Unpair this phone? You'll need to scan a new code to use it again.", .Ink)
+
+    if (s.remove_ask != "") {
+        let target = pc_name_by_id(s, s.remove_ask)
+        kit.text(mut v, look, "ask", .Body, "Remove ${target}? You'll need to scan a new code to control it again.", .Ink)
         v.grid("confirm", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }, [.Fr { n: 1.0 }, .Fr { n: 1.0 }]) { mut v =>
-            word_key(mut v, look, "keep", "Keep paired", .Quiet, 52.0, .KeepPaired)
-            word_key(mut v, look, "unpair_yes", "Unpair", .Lit, 52.0, .Unpair)
+            word_key(mut v, look, "keep", "Keep", .Quiet, 52.0, .KeepPc)
+            word_key(mut v, look, "remove_yes", "Remove", .Lit, 52.0, .RemovePc { id: s.remove_ask.clone() })
         }
     } else {
+        let active_id = conn.active_id.clone()
         v.grid("acts", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }, [.Fr { n: 1.0 }, .Fr { n: 1.0 }]) { mut v =>
             word_key(mut v, look, "recon", "Reconnect", .Quiet, 52.0, .Reconnect)
-            word_key(mut v, look, "unpair", "Unpair", .Quiet, 52.0, .AskUnpair)
+            word_key(mut v, look, "remove", if (multi) { "Remove PC" } else { "Unpair" }, .Quiet, 52.0, .AskRemovePc { id: active_id })
         }
+        word_key(mut v, look, "add_pc", "Add computer", .Quiet, 52.0, .StartAddPc)
     }
 
     kit.divider(mut v, look, "d_prefs")
@@ -93,7 +218,7 @@ priv fn draw_paired(s: RemoteState, mut v: ui.View<Msg>) {
 pub fn draw_settings(s: RemoteState, mut v: ui.View<Msg>) {
     v.scroll("settings_scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.col("settings", ui.Box { w: .Fill, h: .Hug, gap: 10.0, pad: ui.Insets { left: 16.0, top: 8.0, right: 16.0, bottom: 24.0 } }) { mut v =>
-            if (s.pairing()) { draw_unpaired(s, mut v) } else { draw_paired(s, mut v) }
+            draw_paired(s, mut v)
         }
     }
 }

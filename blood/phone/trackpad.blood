@@ -67,7 +67,7 @@ pub fn draw_trackpad(s: RemoteState, mut v: ui.View<Msg>) {
         radius: look.corner_panel
         clip_children: true
     })
-    let none = s.connected() && s.host.input_mode == "none"
+    let none = s.connected() && (s.host.input_mode == "none" || (s.host.input_mode == "" && s.host.host != "" && !s.host.uinput_ready))
 
     v.col("trackpad", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets { left: 16.0, top: 4.0, right: 16.0, bottom: 8.0 } }) { mut v =>
         draw_workspaces(s, mut v)

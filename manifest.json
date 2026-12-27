@@ -9,7 +9,7 @@
     "displayName": "Remote",
     "category": "Utilities",
     "allowMultiple": false,
-    "defaultSection": "centerEnd",
+    "defaultSection": "right",
     "defaults": {
       "daemonPort": 17842,
       "adminPort": 17843,

@@ -37,9 +37,15 @@ pub enum Msg {
     SelectTab { tab: u64 }
     OpenSettings
     CloseSettings
+    OpenSwitcher
+    CloseSwitcher
+    StartAddPc
+    CancelAddPc
+    SelectPc { id: str }
     ShowManual
-    AskUnpair
-    KeepPaired
+    AskRemovePc { id: str }
+    KeepPc
+    RemovePc { id: str }
     ClickBtn { btn: str }
     TapKey { key: str }
     ToggleMod { mod_name: str }
@@ -62,7 +68,6 @@ pub enum Msg {
     PairPaste
     PairManual
     Reconnect
-    Unpair
     PickTheme { theme: kit.Theme }
     SensDelta { delta: f64 }
     ToggleNaturalScroll { on: bool }
@@ -198,8 +203,10 @@ pub struct RemoteState {
     /// True once Kotlin has said whether this phone is paired, so the pairing screen never flashes.
     pub seen_conn: bool = false
     pub settings_open: bool = false
+    pub switcher_open: bool = false
+    pub adding_pc: bool = false
     pub manual_open: bool = false
-    pub unpair_ask: bool = false
+    pub remove_ask: str = ""
     pub mods: Mods = Mods {}
     pub hold: kit.Hold = kit.no_hold()
     pub fields: Fields = Fields {}
@@ -248,6 +255,15 @@ pub fn RemoteState.connected(s: RemoteState) -> bool { s.conn.status == "connect
 
 /// The pairing and settings page: forced while unpaired, otherwise opened from the top bar.
 pub fn RemoteState.pairing(s: RemoteState) -> bool { s.seen_conn && !s.conn.paired }
+
+/// True when showing either the first-time pairing flow or "Add computer".
+pub fn RemoteState.in_pair_flow(s: RemoteState) -> bool { s.pairing() || s.adding_pc }
+
+/// True when any full-screen modal (settings, switcher, or pairing) covers the main tabs.
+pub fn RemoteState.modal_open(s: RemoteState) -> bool { s.settings_open || s.switcher_open || s.in_pair_flow() }
+
+/// True when Android's Back gesture/button should close an open modal rather than exit the app.
+pub fn RemoteState.can_go_back(s: RemoteState) -> bool { s.adding_pc || s.switcher_open || s.settings_open }
 
 pub fn pad_surface_id() -> ui.Id {
     ui.key("remote").child("shell").child("body").child("trackpad").child("pad_surface")

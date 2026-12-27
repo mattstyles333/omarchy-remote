@@ -194,15 +194,27 @@ pub struct CmdResponse {
     pub error: str = ""
 }
 
+/// Summary of one paired PC sent from Kotlin to Blood inside `ConnStatus` (never carries tokens).
+@derive(std.Json)
+pub struct SavedPc {
+    pub id: str = ""
+    pub host: str = ""
+    pub url: str = ""
+}
+
 /// Android bridge SLICE_CONN (10) payload.
 @derive(std.Json)
 pub struct ConnStatus {
     pub status: str = "disconnected"
+    pub active_id: str = ""
     pub host: str = ""
     pub url: str = ""
     pub latency_ms: i64 = 0
     pub error: str = ""
     pub paired: bool = false
+    pub pair_busy: bool = false
+    pub pair_error: str = ""
+    pub pcs: Vec<SavedPc> = []
 }
 
 /// Android bridge SLICE_CLIPBOARD (12) payload.
@@ -237,6 +249,7 @@ pub struct BridgeCommand {
     pub cmd: Option<RemoteCommand> = .None
     pub url: str = ""
     pub code: str = ""
+    pub pc_id: str = ""
     pub theme: str = ""
     pub sensitivity: f64 = 1.4
     pub natural_scroll: bool = true

@@ -94,6 +94,12 @@ class MainActivity : Activity() {
                     copyToAndroidClipboard(text)
                 }
             },
+            onResetHost = {
+                lastStateJson = null
+                lastClipboardJson = null
+                pendingSlices.remove(Bridge.SLICE_STATE)
+                pendingSlices.remove(Bridge.SLICE_CLIPBOARD)
+            },
         )
 
         getSystemService(ConnectivityManager::class.java)
@@ -309,7 +315,7 @@ class MainActivity : Activity() {
                 if (pair != null) {
                     remote.pair(pair.first, pair.second)
                 } else {
-                    remote.reportError("Copy a pairing link from Omarchy Remote first")
+                    remote.reportPairError("Copy a pairing link from Omarchy Remote first")
                 }
             }
 
@@ -317,6 +323,18 @@ class MainActivity : Activity() {
                 val url = obj["url"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 val code = obj["code"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 remote.pair(url, code)
+            }
+
+            "clear_pair_error" -> remote.clearPairError()
+
+            "select_pc" -> {
+                val pcId = obj["pc_id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                if (pcId.isNotBlank()) remote.selectPc(pcId)
+            }
+
+            "remove_pc" -> {
+                val pcId = obj["pc_id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                if (pcId.isNotBlank()) remote.removePc(pcId)
             }
 
             "reconnect" -> remote.connect()
@@ -383,7 +401,7 @@ class MainActivity : Activity() {
         if (pair != null) {
             remote.pair(pair.first, pair.second)
         } else {
-            remote.reportError("Scanned QR is not an Omarchy Remote code")
+            remote.reportPairError("Scanned QR is not an Omarchy Remote code")
         }
     }
 
