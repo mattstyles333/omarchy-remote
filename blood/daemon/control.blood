@@ -1,16 +1,33 @@
 namespace remote_daemon
 
-// Host control backend: /dev/uinput (+ ydotool/wtype fallback), wpctl, playerctl,
-// brightnessctl, hyprctl, wl-copy/wl-paste, power actions, and allowlisted macros.
+// Host control backend: Hyprland's socket, Wayland virtual input,
+// wpctl, playerctl, brightnessctl, wl-copy/wl-paste, power actions, and allowlisted macros.
 
-const BTN_LEFT: i32 = 272
-const BTN_RIGHT: i32 = 273
-const BTN_MIDDLE: i32 = 274
+const BTN_LEFT: u32 = 272
+const BTN_RIGHT: u32 = 273
+const BTN_MIDDLE: u32 = 274
 
-const KEY_LEFTCTRL: i32 = 29
-const KEY_LEFTSHIFT: i32 = 42
-const KEY_LEFTALT: i32 = 56
-const KEY_LEFTMETA: i32 = 125
+const KEY_LEFTCTRL: u32 = 29
+const KEY_LEFTSHIFT: u32 = 42
+const KEY_LEFTALT: u32 = 56
+const KEY_LEFTMETA: u32 = 125
+
+const KEY_C: u32 = 46
+const KEY_V: u32 = 47
+const KEY_Z: u32 = 44
+const KEY_SPACE: u32 = 57
+
+const ERR_POINTER: str = "The PC can't move the cursor"
+const ERR_KEYS: str = "The PC can't press keys"
+
+
+const LUA_FLOAT: str = "hl.dsp.window.float({ action = \"toggle\" })"
+const LUA_FULLSCREEN: str = "hl.dsp.window.fullscreen({ mode = \"fullscreen\" })"
+const LOCK_CMD: str = "if command -v omarchy-system-lock >/dev/null; then omarchy-system-lock; else hyprlock; fi"
+
+/// Volume, brightness and media in one shell run, a line each. Too slow for the input loop.
+const STATUS_TIMEOUT_MS: u64 = 3000
+const STATUS_CMD: str = "exec 2>/dev/null; echo \"V $(wpctl get-volume @DEFAULT_AUDIO_SINK@)\"; echo \"B $(brightnessctl -m -c backlight | head -n1)\"; echo \"M $(playerctl metadata --format '{{status}}\t{{title}}\t{{artist}}' | head -n1)\""
 
 @derive(std.Json)
 pub struct MacroEntry {
@@ -41,23 +58,62 @@ priv struct HyprWindow {
     pub floating: bool = false
 }
 
+@derive(std.Json)
+priv struct HyprActive {
+    pub address: str = ""
+}
+
+priv struct StatusJob {
+    child: std.sys.IoChild
+    out: std.bytes.Bytes
+    started: u64
+}
+
 pub struct ControlState {
-    pub uinput_fd: i32
+    hypr: Hypr
+    input: WaylandInput
+    /// The volume, brightness and media read under way, with when it started. At most one.
+    status_job: Vec<StatusJob>
     pub host: str
     pub macros: Vec<MacroEntry>
     pub cached: remote_proto.HostState
     pub last_refresh: i64
+    pub last_status: i64
+    pub status_stale: bool
 }
 
 priv fn default_macros() -> Vec<MacroEntry> {
     [
-        MacroEntry { id: "term", label: "Terminal", icon: "terminal", command: "uwsm app -- xdg-terminal-exec" },
-        MacroEntry { id: "browser", label: "Browser", icon: "globe", command: "uwsm app -- xdg-open https://" },
-        MacroEntry { id: "shot", label: "Screenshot", icon: "camera", command: "omarchy-cmd-screenshot" },
-        MacroEntry { id: "lock", label: "Lock", icon: "lock", command: "hyprlock" },
-        MacroEntry { id: "float", label: "Float", icon: "layers", command: "hyprctl dispatch togglefloating" },
-        MacroEntry { id: "full", label: "Fullscreen", icon: "maximize", command: "hyprctl dispatch fullscreen 1" },
+        MacroEntry { id: "term", label: "Terminal", icon: "terminal", command: "omarchy-launch-terminal" },
+        MacroEntry { id: "browser", label: "Browser", icon: "globe", command: "omarchy-launch-browser" },
+        MacroEntry { id: "shot", label: "Screenshot", icon: "camera", command: "omarchy-capture-screenshot" },
+        MacroEntry { id: "lock", label: "Lock", icon: "lock", command: LOCK_CMD },
+        MacroEntry { id: "float", label: "Float", icon: "layers", command: "hyprctl dispatch '$LUA_FLOAT'" },
+        MacroEntry { id: "full", label: "Fullscreen", icon: "maximize", command: "hyprctl dispatch '$LUA_FULLSCREEN'" },
     ]
+}
+
+/// Defaults up to 0.2.3 were written into macros.json and do not work on Omarchy 4.
+/// Swap those exact commands for today's; anything the user edited is left alone.
+priv fn upgrade_macro(mut m: MacroEntry) {
+    let old = match m.id {
+        "term" => "uwsm app -- xdg-terminal-exec"
+        "browser" => "uwsm app -- xdg-open https://"
+        "shot" => "omarchy-cmd-screenshot"
+        "lock" => "hyprlock"
+        "float" => "hyprctl dispatch togglefloating"
+        "full" => "hyprctl dispatch fullscreen 1"
+        _ => ""
+    }
+    if old.is_empty() || m.command != old {
+        return
+    }
+    let defs = default_macros()
+    for i in 0..defs.len() {
+        if defs[i].id == m.id {
+            m.command = defs[i].command.clone()
+        }
+    }
 }
 
 pub fn load_macros() -> Vec<MacroEntry> needs { std.sys.Env, std.sys.Fs } {
@@ -88,11 +144,16 @@ pub fn load_macros() -> Vec<MacroEntry> needs { std.sys.Env, std.sys.Fs } {
     let parsed = std.json.decode<MacrosFile>(raw) catch {
         std.json.Bad { .. } => MacrosFile { macros: default_macros() },
     }
-    if parsed.macros.is_empty() { default_macros() } else { parsed.macros }
+    if parsed.macros.is_empty() {
+        return default_macros()
+    }
+    for m in mut parsed.macros {
+        upgrade_macro(mut m)
+    }
+    parsed.macros
 }
 
-pub fn ControlState.init(host: str) -> ControlState needs { std.sys.Env, std.sys.Fs, OrC } {
-    let fd = OrC.uinput_open()
+pub fn ControlState.init(host: str) -> ControlState needs { Pc } {
     let macros = load_macros()
     let macro_defs: Vec<remote_proto.MacroDef> = []
     for i in 0..macros.len() {
@@ -103,26 +164,33 @@ pub fn ControlState.init(host: str) -> ControlState needs { std.sys.Env, std.sys
         })
     }
     ControlState {
-        uinput_fd: fd
         host: host.clone()
         macros: macros
         cached: remote_proto.HostState {
             host: host.clone()
             macros: macro_defs
-            uinput_ready: fd >= 0
         }
         last_refresh: 0
+        hypr: Hypr.new()
+        input: WaylandInput.new()
+        status_job: []
+        last_status: 0
+        status_stale: false
     }
 }
 
-pub fn ControlState.close(mut c: ControlState) needs { OrC } {
-    if c.uinput_fd >= 0 {
-        OrC.uinput_close(c.uinput_fd)
-        c.uinput_fd = -1
-    }
+pub fn ControlState.close(move c: ControlState) needs { Pc } {
+    let ControlState { input, hypr, status_job, .. } = c
+    (move input).close(mut hypr)
+    status_job.drain_with { move j => (move j.child).abort() }
 }
 
-priv fn btn_code(name: str) -> i32 {
+/// How the PC moves the cursor right now: "wayland", or "none" when it cannot.
+pub fn ControlState.input_mode(mut c: ControlState) -> str needs { Pc } {
+    if c.input.ready(mut c.hypr) { "wayland" } else { "none" }
+}
+
+priv fn btn_code(name: str) -> u32 {
     match name {
         "right" => BTN_RIGHT
         "middle" => BTN_MIDDLE
@@ -130,7 +198,7 @@ priv fn btn_code(name: str) -> i32 {
     }
 }
 
-priv fn key_code(name: str) -> i32 {
+priv fn key_code(name: str) -> u32 {
     match name {
         "esc" => 1
         "1" => 2
@@ -187,72 +255,55 @@ priv fn key_code(name: str) -> i32 {
     }
 }
 
-priv fn press_combo(fd: i32, key: i32, ctrl: bool, alt: bool, shift: bool, sup: bool) needs { OrC } {
-    if ctrl { let _ = OrC.uinput_key(fd, KEY_LEFTCTRL, 1) }
-    if alt { let _ = OrC.uinput_key(fd, KEY_LEFTALT, 1) }
-    if shift { let _ = OrC.uinput_key(fd, KEY_LEFTSHIFT, 1) }
-    if sup { let _ = OrC.uinput_key(fd, KEY_LEFTMETA, 1) }
-    let _ = OrC.uinput_key(fd, key, 1)
-    let _ = OrC.uinput_key(fd, key, 0)
-    if sup { let _ = OrC.uinput_key(fd, KEY_LEFTMETA, 0) }
-    if shift { let _ = OrC.uinput_key(fd, KEY_LEFTSHIFT, 0) }
-    if alt { let _ = OrC.uinput_key(fd, KEY_LEFTALT, 0) }
-    if ctrl { let _ = OrC.uinput_key(fd, KEY_LEFTCTRL, 0) }
+priv fn done(ok: bool, error: str) -> remote_proto.CmdResponse {
+    remote_proto.CmdResponse { ok: ok, error: if ok { "" } else { error.clone() } }
 }
 
-priv fn handle_key(fd: i32, key: str, mods: str) -> bool needs { OrC } {
-    let ctrl = mods.contains("ctrl")
-    let alt = mods.contains("alt")
-    let shift = mods.contains("shift")
-    let sup = mods.contains("super")
+priv fn ControlState.chord(mut c: ControlState, mods: [u32], key: u32) -> remote_proto.CmdResponse needs { Pc } {
+    done(c.input.chord(mut c.hypr, mods, key), ERR_KEYS)
+}
 
-    // Built-in named shortcuts
-    if key == "copy" {
-        if fd >= 0 {
-            press_combo(fd, 46, true, false, false, false)
-            return true
-        }
-        return c_run_cmd_quiet("ydotool key 29:1 46:1 46:0 29:0 >/dev/null 2>&1") == 0
-    }
-    if key == "paste" {
-        if fd >= 0 {
-            press_combo(fd, 47, true, false, false, false)
-            return true
-        }
-        return c_run_cmd_quiet("ydotool key 29:1 47:1 47:0 29:0 >/dev/null 2>&1") == 0
-    }
-    if key == "undo" {
-        if fd >= 0 {
-            press_combo(fd, 44, true, false, false, false)
-            return true
-        }
-        return c_run_cmd_quiet("ydotool key 29:1 44:1 44:0 29:0 >/dev/null 2>&1") == 0
-    }
-    if key == "close" {
-        if fd >= 0 {
-            press_combo(fd, 17, false, false, false, true)
-            return true
-        }
-        return c_run_cmd_quiet("hyprctl dispatch killactive >/dev/null 2>&1") == 0
-    }
-    if key == "launcher" {
-        if fd >= 0 {
-            press_combo(fd, 57, false, false, false, true)
-            return true
-        }
-        return c_run_cmd_quiet("ydotool key 125:1 57:1 57:0 125:0 >/dev/null 2>&1") == 0
-    }
+priv fn ControlState.press_key(mut c: ControlState, key: str, mods: str) -> remote_proto.CmdResponse needs { Pc } {
+    // Omarchy's own shortcuts: copy and paste work in terminals as well as apps.
+    if key == "copy" { return c.chord([KEY_LEFTMETA], KEY_C) }
+    if key == "paste" { return c.chord([KEY_LEFTMETA], KEY_V) }
+    if key == "undo" { return c.chord([KEY_LEFTCTRL], KEY_Z) }
+    if key == "launcher" { return c.chord([KEY_LEFTMETA], KEY_SPACE) }
+    if key == "close" { return c.dispatch("hl.dsp.window.close()", "killactive") }
 
     let code = key_code(key)
     if code == 0 {
-        return false
+        return done(false, "Unknown key")
     }
-    if fd >= 0 {
-        press_combo(fd, code, ctrl, alt, shift, sup)
-        return true
+    let held: Vec<u32> = []
+    if mods.contains("ctrl") { held.push(KEY_LEFTCTRL) }
+    if mods.contains("alt") { held.push(KEY_LEFTALT) }
+    if mods.contains("shift") { held.push(KEY_LEFTSHIFT) }
+    if mods.contains("super") { held.push(KEY_LEFTMETA) }
+    c.chord(held.view_of(), code)
+}
+
+/// Run a Hyprland dispatcher. Omarchy 4 configures Hyprland in Lua, where the
+/// argument is a Lua expression; older setups only know the legacy form.
+priv fn ControlState.dispatch(mut c: ControlState, lua: str, legacy: str) -> remote_proto.CmdResponse needs { Pc } {
+    let .Some(reply) = c.hypr.request("/dispatch $lua") else {
+        return done(false, "Can't reach Hyprland on the PC")
     }
-    let ycmd = "ydotool key $code:1 $code:0 >/dev/null 2>&1"
-    c_run_cmd_quiet(ycmd) == 0
+    if reply.trim() == "ok" {
+        return done(true, "")
+    }
+    let old = c.hypr.request("/dispatch $legacy") ?? ""
+    if old.trim() == "ok" {
+        return done(true, "")
+    }
+    std.sys.Stdio.eprintln("omarchy-remoted: hyprland refused a command: ${reply.trim()}")
+    done(false, "Hyprland refused that")
+}
+
+/// Quote text as a Lua string literal.
+priv fn lua_quote(s: str) -> str {
+    let esc = s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "")
+    "\"$esc\""
 }
 
 priv fn safe_hypr_addr(addr: str) -> bool {
@@ -298,256 +349,281 @@ priv fn parse_brightness(out: str) -> i32 {
     }
 }
 
-pub fn ControlState.refresh_state(mut c: ControlState, tunnel_url: str) needs { OrC } {
-    let (vrc, vout) = c_run_cmd("wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null", 256)
-    let (vol, muted) = if vrc == 0 { parse_volume(vout) } else { (c.cached.volume, c.cached.muted) }
-
-    let (brc, bout) = c_run_cmd("brightnessctl -m 2>/dev/null", 256)
-    let bright = if brc == 0 { parse_brightness(bout) } else { -1 }
-
-    let (mrc, mout) = c_run_cmd("playerctl metadata --format '{{status}}\t{{title}}\t{{artist}}' 2>/dev/null", 1024)
-    let mstatus = ""
-    let mtitle = ""
-    let martist = ""
-    if mrc == 0 && !mout.trim().is_empty() {
-        let mp = mout.trim().split("\t")
-        if mp.len() >= 1 { mstatus = mp[0].clone() }
-        if mp.len() >= 2 { mtitle = mp[1].clone() }
-        if mp.len() >= 3 { martist = mp[2].clone() }
-    }
-
-    let active_ws: i32 = 1
-    let (arc, aout) = c_run_cmd("hyprctl -j activeworkspace 2>/dev/null", 1024)
-    if arc == 0 && !aout.trim().is_empty() {
-        let aws = std.json.decode<HyprWorkspace>(aout) catch {
-            std.json.Bad { .. } => HyprWorkspace { id: 1 },
+/// Read workspaces and windows from Hyprland. Cheap: three local socket calls.
+priv fn ControlState.refresh_desktop(mut c: ControlState) needs { Pc } {
+    if c.hypr.request("j/activeworkspace") is .Some(raw) {
+        let ws = std.json.decode<HyprWorkspace>(raw) catch {
+            std.json.Bad { .. } => HyprWorkspace { id: c.cached.active_ws },
         }
-        if aws.id > 0 { active_ws = aws.id }
+        c.cached.active_ws = ws.id
     }
 
-    let workspaces: Vec<remote_proto.WorkspaceInfo> = []
-    let (wrc, wout) = c_run_cmd("hyprctl -j workspaces 2>/dev/null", 8192)
-    if wrc == 0 && !wout.trim().is_empty() {
-        let hws = std.json.decode<Vec<HyprWorkspace>>(wout) catch {
+    if c.hypr.request("j/workspaces") is .Some(raw) {
+        let list = std.json.decode<Vec<HyprWorkspace>>(raw) catch {
             std.json.Bad { .. } => [],
         }
-        for i in 0..hws.len() {
-            workspaces.push(remote_proto.WorkspaceInfo {
-                id: hws[i].id
-                name: hws[i].name.clone()
-                windows: hws[i].windows
-                active: hws[i].id == active_ws
+        // Special workspaces (scratchpad) have negative ids and no number to switch to.
+        list.retain { w => w.id > 0 }
+        list.sort_by_key { w => w.id }
+        c.cached.workspaces = []
+        for i in 0..list.len() {
+            c.cached.workspaces.push(remote_proto.WorkspaceInfo {
+                id: list[i].id
+                name: list[i].name.clone()
+                windows: list[i].windows
+                active: list[i].id == c.cached.active_ws
             })
         }
     }
 
-    let windows: Vec<remote_proto.WindowInfo> = []
-    let (crc, cout) = c_run_cmd("hyprctl -j clients 2>/dev/null", 16384)
-    if crc == 0 && !cout.trim().is_empty() {
-        let hcs = std.json.decode<Vec<HyprWindow>>(cout) catch {
+    let focused = ""
+    if c.hypr.request("j/activewindow") is .Some(raw) {
+        let w = std.json.decode<HyprActive>(raw) catch {
+            std.json.Bad { .. } => HyprActive {},
+        }
+        focused = w.address
+    }
+    if c.hypr.request("j/clients") is .Some(raw) {
+        let list = std.json.decode<Vec<HyprWindow>>(raw) catch {
             std.json.Bad { .. } => [],
         }
-        for i in 0..hcs.len() {
-            windows.push(remote_proto.WindowInfo {
-                addr: hcs[i].address.clone()
-                title: hcs[i].title.clone()
-                class_name: hcs[i].class.clone()
-                ws: hcs[i].workspace.id
-                focused: false
-                floating: hcs[i].floating
+        c.cached.windows = []
+        for i in 0..list.len() {
+            c.cached.windows.push(remote_proto.WindowInfo {
+                addr: list[i].address.clone()
+                title: list[i].title.clone()
+                class_name: list[i].class.clone()
+                ws: list[i].workspace.id
+                focused: !focused.is_empty() && list[i].address == focused
+                floating: list[i].floating
             })
         }
     }
 
-    let macro_defs: Vec<remote_proto.MacroDef> = []
-    for i in 0..c.macros.len() {
-        macro_defs.push(remote_proto.MacroDef {
-            id: c.macros[i].id.clone()
-            label: c.macros[i].label.clone()
-            icon: c.macros[i].icon.clone()
-        })
-    }
-
-    c.cached = remote_proto.HostState {
-        host: c.host.clone()
-        volume: vol
-        muted: muted
-        brightness: bright
-        media_status: mstatus
-        media_title: mtitle
-        media_artist: martist
-        active_ws: active_ws
-        workspaces: workspaces
-        windows: windows
-        macros: macro_defs
-        uinput_ready: c.uinput_fd >= 0
-        tunnel_url: tunnel_url.clone()
-    }
-    c.last_refresh = c_now_unix()
+    c.cached.input_mode = c.input_mode()
+    c.cached.uinput_ready = c.cached.input_mode != "none"
+    c.last_refresh = now_unix()
 }
 
-pub fn ControlState.get_state(mut c: ControlState, tunnel_url: str) -> remote_proto.HostState needs { OrC } {
-    let now = c_now_unix()
-    if (now - c.last_refresh) >= 2 || c.last_refresh == 0 {
-        c.refresh_state(tunnel_url)
-    } else {
-        c.cached.tunnel_url = tunnel_url.clone()
+/// Start reading volume, brightness and media unless a read is under way.
+priv fn ControlState.start_status(mut c: ControlState) -> bool needs { Pc } {
+    if !c.status_job.is_empty() { return false }
+    let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }
+    let child = std.sys.spawn_io(std.sys.shell_command(STATUS_CMD), opts) catch {
+        std.sys.IoError { .. } => return false,
     }
+    c.status_job.push(StatusJob { child: move child, out: std.bytes.Bytes.new(), started: now_ms() })
+    true
+}
+
+/// Output of the status read, once, when it has finished.
+priv fn ControlState.collect_status(mut c: ControlState) -> Option<str> needs { Pc } {
+    let job = c.status_job.pop() catch { std.NotFound { .. } => return .None }
+    let at_end = (job.child.read_stdout_within(mut job.out, 0) catch {
+        std.sys.IoError { kind, .. } => if kind is .TimedOut { 1 } else { 0 },
+    }) == 0
+    // A hung player must not freeze the values for good.
+    if !at_end && now_ms() - job.started < STATUS_TIMEOUT_MS {
+        c.status_job.push(move job)
+        return .None
+    }
+    let StatusJob { child, out, .. } = job
+    (move child).abort()
+    .Some(out.to_str() ?? "")
+}
+
+/// Ask for volume, brightness and media in the background; `poll_status` collects them.
+priv fn ControlState.request_status(mut c: ControlState) needs { Pc } {
+    // A run already under way may have read the old values, so go again after it.
+    c.status_stale = !c.start_status()
+}
+
+/// Pick up a finished status run. True when the state may have changed.
+pub fn ControlState.poll_status(mut c: ControlState) -> bool needs { Pc } {
+    let .Some(out) = c.collect_status() else { return false }
+    if c.status_stale {
+        // Something was changed while this ran; read again instead of showing old values.
+        c.request_status()
+        return false
+    }
+    let lines = out.split("\n")
+    for i in 0..lines.len() {
+        let line = lines[i]
+        if line.len() < 2 { continue }
+        let body = line[2..line.len()].clone()
+        if line.starts_with("V ") && !body.trim().is_empty() {
+            let (vol, muted) = parse_volume(body)
+            c.cached.volume = vol
+            c.cached.muted = muted
+        } else if line.starts_with("B ") {
+            c.cached.brightness = parse_brightness(body)
+        } else if line.starts_with("M ") {
+            let mp = body.split("\t")
+            c.cached.media_status = if mp.len() >= 1 { mp[0].trim().clone() } else { "" }
+            c.cached.media_title = if mp.len() >= 2 { mp[1].clone() } else { "" }
+            c.cached.media_artist = if mp.len() >= 3 { mp[2].clone() } else { "" }
+        }
+    }
+    true
+}
+
+pub fn ControlState.get_state(mut c: ControlState, tunnel_url: str) -> remote_proto.HostState needs { Pc } {
+    let now = now_unix()
+    if c.last_refresh != now {
+        c.refresh_desktop()
+    }
+    if now - c.last_status >= 2 && c.start_status() {
+        c.last_status = now
+    }
+    c.cached.tunnel_url = tunnel_url.clone()
     c.cached.clone()
 }
 
-pub fn ControlState.exec_cmd(mut c: ControlState, cmd: remote_proto.RemoteCommand, tunnel_url: str) -> (remote_proto.CmdResponse, bool) needs { OrC } {
-    let op = cmd.op
-    let mutate = false
+/// Let go of mouse buttons a phone left pressed.
+pub fn ControlState.release_buttons(mut c: ControlState) needs { Pc } {
+    c.input.release(mut c.hypr)
+}
 
+pub fn ControlState.exec_cmd(mut c: ControlState, cmd: remote_proto.RemoteCommand) -> (remote_proto.CmdResponse, bool) needs { Pc } {
+    let op = cmd.op
+
+    // Input: hot path, never changes the state we report.
     if op == "move" {
-        if c.uinput_fd >= 0 {
-            let _ = OrC.uinput_move(c.uinput_fd, cmd.dx, cmd.dy)
-        } else {
-            let _ = c_run_cmd_quiet("ydotool mousemove -- ${cmd.dx} ${cmd.dy} >/dev/null 2>&1")
-        }
-        return (remote_proto.CmdResponse { ok: true }, false)
+        return (done(c.input.move_by(mut c.hypr, cmd.dx, cmd.dy), ERR_POINTER), false)
     }
     if op == "scroll" {
-        if c.uinput_fd >= 0 {
-            let _ = OrC.uinput_scroll(c.uinput_fd, cmd.dx, cmd.dy)
-        } else {
-            let _ = c_run_cmd_quiet("ydotool mousemove --wheel -- ${cmd.dx} ${cmd.dy} >/dev/null 2>&1")
-        }
-        return (remote_proto.CmdResponse { ok: true }, false)
+        return (done(c.input.scroll(mut c.hypr, cmd.dx, cmd.dy), ERR_POINTER), false)
     }
     if op == "click" {
         let code = btn_code(cmd.btn)
-        if c.uinput_fd >= 0 {
-            let _ = OrC.uinput_btn(c.uinput_fd, code, 1)
-            let _ = OrC.uinput_btn(c.uinput_fd, code, 0)
-        } else {
-            let _ = c_run_cmd_quiet("ydotool click 0xC0 >/dev/null 2>&1")
-        }
-        return (remote_proto.CmdResponse { ok: true }, false)
+        let down = c.input.button(mut c.hypr, code, true)
+        let up = c.input.button(mut c.hypr, code, false)
+        return (done(down && up, ERR_POINTER), false)
     }
     if op == "btn_down" {
-        if c.uinput_fd >= 0 {
-            let _ = OrC.uinput_btn(c.uinput_fd, btn_code(cmd.btn), 1)
-        }
-        return (remote_proto.CmdResponse { ok: true }, false)
+        return (done(c.input.button(mut c.hypr, btn_code(cmd.btn), true), ERR_POINTER), false)
     }
     if op == "btn_up" {
-        if c.uinput_fd >= 0 {
-            let _ = OrC.uinput_btn(c.uinput_fd, btn_code(cmd.btn), 0)
-        }
-        return (remote_proto.CmdResponse { ok: true }, false)
+        return (done(c.input.button(mut c.hypr, btn_code(cmd.btn), false), ERR_POINTER), false)
     }
     if op == "key" {
-        let ok = handle_key(c.uinput_fd, cmd.key, cmd.mods)
-        return (remote_proto.CmdResponse { ok: ok, error: if ok { "" } else { "unknown_key" } }, false)
+        return (c.press_key(cmd.key, cmd.mods), false)
     }
     if op == "text" {
-        // Never pass typed text via argv! Pipe to wtype via stdin or wl-copy+Ctrl+V.
-        let rc = c_run_cmd_stdin("wtype -", cmd.text)
-        if rc != 0 {
-            let _ = c_run_cmd_stdin("wl-copy", cmd.text)
-            let _ = handle_key(c.uinput_fd, "paste", "ctrl")
-        }
-        return (remote_proto.CmdResponse { ok: true }, false)
+        return (done(c.input.type_text(mut c.hypr, cmd.text), "The PC can't type text"), false)
     }
-    if op == "vol_delta" {
-        let step = if cmd.delta >= 0 { "${cmd.delta}%+" } else { "${-cmd.delta}%-" }
-        let _ = c_run_cmd_quiet("wpctl set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ $step >/dev/null 2>&1")
-        mutate = true
-    } else if op == "vol_set" {
-        let v = if cmd.val < 0 { 0 } else if cmd.val > 150 { 150 } else { cmd.val }
-        let _ = c_run_cmd_quiet("wpctl set-volume @DEFAULT_AUDIO_SINK@ $v% >/dev/null 2>&1")
-        mutate = true
-    } else if op == "vol_mute" {
-        let _ = c_run_cmd_quiet("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle >/dev/null 2>&1")
-        mutate = true
-    } else if op == "media" {
+    if op == "clip_set" {
+        // Never pass clipboard payload in argv!
+        return (done(run_cmd_stdin("wl-copy", cmd.text, c.hypr.child_env()) == 0, "Can't reach the PC clipboard"), false)
+    }
+    if op == "clip_get" {
+        let (rc, out) = run_cmd_env("wl-paste --no-newline", 32768, c.hypr.child_env())
+        if rc == 0 {
+            return (remote_proto.CmdResponse { ok: true, text: out }, false)
+        }
+        return (done(false, "Nothing to copy from the PC clipboard"), false)
+    }
+    if op == "ping" {
+        return (done(true, ""), false)
+    }
+
+    // Sound, brightness and media: apply now, read back in the background.
+    if op == "vol_delta" || op == "vol_set" || op == "vol_mute" || op == "bright_delta" || op == "bright_set" || op == "media" {
+        let resp = c.exec_level(cmd)
+        c.request_status()
+        return (resp, true)
+    }
+
+    let resp = match op {
+        "ws_switch" => {
+            let w = if cmd.ws < 1 { 1 } else if cmd.ws > 20 { 20 } else { cmd.ws }
+            c.dispatch("hl.dsp.focus({ workspace = \"$w\" })", "workspace $w")
+        }
+        "ws_delta" => {
+            let spec = if cmd.delta >= 0 { "r+1" } else { "r-1" }
+            c.dispatch("hl.dsp.focus({ workspace = \"$spec\" })", "workspace $spec")
+        }
+        "win_focus" => {
+            if !safe_hypr_addr(cmd.addr) { return (done(false, "That window is gone"), true) }
+            c.dispatch("hl.dsp.focus({ window = \"address:${cmd.addr}\" })", "focuswindow address:${cmd.addr}")
+        }
+        "win_close" => {
+            if !safe_hypr_addr(cmd.addr) { return (done(false, "That window is gone"), true) }
+            c.dispatch("hl.dsp.window.close({ window = \"address:${cmd.addr}\" })", "closewindow address:${cmd.addr}")
+        }
+        "win_float" => c.dispatch(LUA_FLOAT, "togglefloating")
+        "win_fullscreen" => c.dispatch(LUA_FULLSCREEN, "fullscreen 0")
+        "power" => match cmd.action {
+            "lock" => c.launch(LOCK_CMD)
+            "dpms_off" => c.dispatch("hl.dsp.dpms({ action = \"disable\" })", "dpms off")
+            "dpms_on" => c.dispatch("hl.dsp.dpms({ action = \"enable\" })", "dpms on")
+            "suspend" => done(run_cmd_quiet("systemctl suspend") == 0, "The PC refused to sleep")
+            _ => done(false, "Unknown power action")
+        }
+        "macro" => c.exec_macro(cmd.id)
+        "refresh" => {
+            c.request_status()
+            done(true, "")
+        }
+        _ => { return (done(false, "Update Omarchy Remote on the PC"), false) }
+    }
+    // Force the next state read to look again.
+    c.last_refresh = 0
+    (resp, true)
+}
+
+/// Start a command inside the Hyprland session, with the session's environment.
+priv fn ControlState.launch(mut c: ControlState, command: str) -> remote_proto.CmdResponse needs { Pc } {
+    c.dispatch("hl.dsp.exec_cmd(${lua_quote(command)})", "exec $command")
+}
+
+/// Execute ONLY allowlisted macro IDs from local macros.json.
+priv fn ControlState.exec_macro(mut c: ControlState, id: str) -> remote_proto.CmdResponse needs { Pc } {
+    for i in 0..c.macros.len() {
+        if c.macros[i].id == id && !c.macros[i].command.is_empty() {
+            return c.launch(c.macros[i].command.clone())
+        }
+    }
+    done(false, "That action is not set up on the PC")
+}
+
+priv fn clamp_i32(v: i32, lo: i32, hi: i32) -> i32 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+/// Volume, brightness and media keys. The cached value moves at once so the
+/// phone never sees its slider jump back while the real value is being read.
+priv fn ControlState.exec_level(mut c: ControlState, cmd: remote_proto.RemoteCommand) -> remote_proto.CmdResponse needs { Pc } {
+    let op = cmd.op
+    if op == "vol_delta" || op == "vol_set" {
+        let want = if op == "vol_set" { cmd.val } else { c.cached.volume + cmd.delta }
+        let v = clamp_i32(want, 0, if op == "vol_set" { 150 } else { 100 })
+        if run_cmd_quiet("wpctl set-volume @DEFAULT_AUDIO_SINK@ $v%") != 0 {
+            return done(false, "The PC has no sound output")
+        }
+        c.cached.volume = v
+        return done(true, "")
+    }
+    if op == "vol_mute" {
+        if run_cmd_quiet("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle") != 0 {
+            return done(false, "The PC has no sound output")
+        }
+        c.cached.muted = !c.cached.muted
+        return done(true, "")
+    }
+    if op == "media" {
         let sub = match cmd.action {
             "play_pause" => "play-pause"
             "next" => "next"
             "prev" => "previous"
-            _ => ""
+            _ => { return done(false, "Unknown media action") }
         }
-        if !sub.is_empty() {
-            let _ = c_run_cmd_quiet("playerctl $sub >/dev/null 2>&1")
-            mutate = true
-        }
-    } else if op == "bright_delta" {
-        let step = if cmd.delta >= 0 { "+${cmd.delta}%" } else { "${-cmd.delta}%-" }
-        let _ = c_run_cmd_quiet("brightnessctl set $step >/dev/null 2>&1")
-        mutate = true
-    } else if op == "bright_set" {
-        let v = if cmd.val < 0 { 0 } else if cmd.val > 100 { 100 } else { cmd.val }
-        let _ = c_run_cmd_quiet("brightnessctl set $v% >/dev/null 2>&1")
-        mutate = true
-    } else if op == "ws_switch" {
-        let w = if cmd.ws < 1 { 1 } else if cmd.ws > 20 { 20 } else { cmd.ws }
-        let _ = c_run_cmd_quiet("hyprctl dispatch workspace $w >/dev/null 2>&1")
-        mutate = true
-    } else if op == "ws_delta" {
-        let spec = if cmd.delta >= 0 { "r+1" } else { "r-1" }
-        let _ = c_run_cmd_quiet("hyprctl dispatch workspace $spec >/dev/null 2>&1")
-        mutate = true
-    } else if op == "win_focus" {
-        if safe_hypr_addr(cmd.addr) {
-            let _ = c_run_cmd_quiet("hyprctl dispatch focuswindow address:${cmd.addr} >/dev/null 2>&1")
-            mutate = true
-        }
-    } else if op == "win_close" {
-        if safe_hypr_addr(cmd.addr) {
-            let _ = c_run_cmd_quiet("hyprctl dispatch closewindow address:${cmd.addr} >/dev/null 2>&1")
-            mutate = true
-        }
-    } else if op == "win_float" {
-        let _ = c_run_cmd_quiet("hyprctl dispatch togglefloating >/dev/null 2>&1")
-        mutate = true
-    } else if op == "win_fullscreen" {
-        let _ = c_run_cmd_quiet("hyprctl dispatch fullscreen 1 >/dev/null 2>&1")
-        mutate = true
-    } else if op == "clip_set" {
-        // Never pass clipboard payload in argv!
-        let _ = c_run_cmd_stdin("wl-copy", cmd.text)
-        return (remote_proto.CmdResponse { ok: true }, false)
-    } else if op == "clip_get" {
-        let (rc, out) = c_run_cmd("wl-paste --no-newline 2>/dev/null", 32768)
-        if rc == 0 {
-            return (remote_proto.CmdResponse { ok: true, text: out }, false)
-        }
-        return (remote_proto.CmdResponse { ok: false, error: "clipboard_unavailable" }, false)
-    } else if op == "power" {
-        match cmd.action {
-            "lock" => { let _ = c_run_cmd_quiet("hyprlock >/dev/null 2>&1 &") }
-            "dpms_off" => { let _ = c_run_cmd_quiet("hyprctl dispatch dpms off >/dev/null 2>&1") }
-            "dpms_on" => { let _ = c_run_cmd_quiet("hyprctl dispatch dpms on >/dev/null 2>&1") }
-            "suspend" => { let _ = c_run_cmd_quiet("systemctl suspend >/dev/null 2>&1") }
-            _ => { return (remote_proto.CmdResponse { ok: false, error: "unknown_power_action" }, false) }
-        }
-        return (remote_proto.CmdResponse { ok: true }, false)
-    } else if op == "macro" {
-        // Execute ONLY allowlisted macro IDs from local macros.json
-        for i in 0..c.macros.len() {
-            if c.macros[i].id == cmd.id {
-                let mcmd = c.macros[i].command
-                if !mcmd.is_empty() {
-                    let _ = c_run_cmd_quiet("hyprctl dispatch exec -- $mcmd >/dev/null 2>&1")
-                    mutate = true
-                }
-                return (remote_proto.CmdResponse { ok: true }, mutate)
-            }
-        }
-        return (remote_proto.CmdResponse { ok: false, error: "unknown_macro" }, false)
-    } else if op == "refresh" {
-        c.refresh_state(tunnel_url)
-        return (remote_proto.CmdResponse { ok: true }, true)
-    } else if op == "ping" {
-        return (remote_proto.CmdResponse { ok: true }, false)
-    } else {
-        return (remote_proto.CmdResponse { ok: false, error: "unknown_op" }, false)
+        return done(run_cmd_quiet("playerctl $sub") == 0, "Nothing is playing on the PC")
     }
-
-    if mutate {
-        c.refresh_state(tunnel_url)
+    let v = clamp_i32(if op == "bright_set" { cmd.val } else { c.cached.brightness + cmd.delta }, 1, 100)
+    if run_cmd_quiet("brightnessctl -c backlight set $v%") != 0 {
+        return done(false, "The PC can't change brightness")
     }
-    (remote_proto.CmdResponse { ok: true }, mutate)
+    c.cached.brightness = v
+    done(true, "")
 }

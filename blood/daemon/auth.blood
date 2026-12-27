@@ -62,7 +62,7 @@ fn is_valid_hex_64(s: str) -> bool {
     true
 }
 
-pub fn AuthState.load() -> AuthState needs { std.sys.Env, std.sys.Fs, OrC } {
+pub fn AuthState.load() -> AuthState needs { Pc } {
     let dir = state_dir_path()
     let _ = std.sys.Fs.make_dir_all(dir) catch {
         std.sys.IoError { .. } => {
@@ -74,7 +74,7 @@ pub fn AuthState.load() -> AuthState needs { std.sys.Env, std.sys.Fs, OrC } {
             }
         },
     }
-    let _ = c_chmod(dir, 0o700)
+    set_mode(dir, 0o700)
 
     let tok_path = "$dir/control.token"
     let control_token = ""
@@ -96,12 +96,12 @@ pub fn AuthState.load() -> AuthState needs { std.sys.Env, std.sys.Fs, OrC } {
             if is_valid_hex_64(trimmed) {
                 control_token = trimmed
                 reused = true
-                let _ = c_chmod(tok_path, 0o600)
+                set_mode(tok_path, 0o600)
             }
         }
     }
     if !reused {
-        control_token = c_random_hex(32)
+        control_token = random_hex(32)
         if control_token.is_empty() {
             control_token = "0000000000000000000000000000000000000000000000000000000000000000"
         }
@@ -110,7 +110,7 @@ pub fn AuthState.load() -> AuthState needs { std.sys.Env, std.sys.Fs, OrC } {
             std.sys.IoError { .. } => { tok_written = false },
         }
         if tok_written {
-            let _ = c_chmod(tok_path, 0o600)
+            set_mode(tok_path, 0o600)
         }
     }
 
@@ -149,7 +149,7 @@ pub fn AuthState.load() -> AuthState needs { std.sys.Env, std.sys.Fs, OrC } {
     }
 }
 
-pub fn AuthState.save_devices(s: AuthState) needs { std.sys.Fs, OrC } {
+pub fn AuthState.save_devices(s: AuthState) needs { Pc } {
     let path = "${s.state_dir}/devices.json"
     let df = DevicesFile { devices: s.devices.clone() }
     let encoded = std.json.encode(df)
@@ -158,7 +158,7 @@ pub fn AuthState.save_devices(s: AuthState) needs { std.sys.Fs, OrC } {
         std.sys.IoError { .. } => { wrote = false },
     }
     if wrote {
-        let _ = c_chmod(path, 0o600)
+        set_mode(path, 0o600)
     }
 }
 
@@ -169,12 +169,12 @@ pub fn AuthState.verify_control(s: AuthState, token: str) -> bool {
     constant_time_eq(s.control_token, token.trim())
 }
 
-pub fn AuthState.verify_device(mut s: AuthState, token: str) -> Option<str> needs { OrC } {
+pub fn AuthState.verify_device(mut s: AuthState, token: str) -> Option<str> needs { Pc } {
     let t = token.trim()
     if t.is_empty() {
         return .None
     }
-    let now = c_now_unix()
+    let now = now_unix()
     for i in 0..s.devices.len() {
         if constant_time_eq(s.devices[i].token, t) {
             s.devices[i].last_seen_at = now
@@ -184,10 +184,10 @@ pub fn AuthState.verify_device(mut s: AuthState, token: str) -> Option<str> need
     .None
 }
 
-pub fn AuthState.start_pair(mut s: AuthState, base_url: str, host: str) -> ActivePair needs { OrC } {
-    let code = c_random_hex(8)
+pub fn AuthState.start_pair(mut s: AuthState, base_url: str, host: str) -> ActivePair needs { Pc } {
+    let code = random_hex(8)
     let uri = remote_proto.build_pair_uri(base_url, code, host)
-    let expires_at = c_now_unix() + PAIR_TTL_SECS
+    let expires_at = now_unix() + PAIR_TTL_SECS
     let ap = ActivePair {
         code: code.clone()
         uri: uri.clone()
@@ -205,8 +205,8 @@ pub fn AuthState.cancel_pair(mut s: AuthState) {
     s.active_pair = .None
 }
 
-pub fn AuthState.current_pair(mut s: AuthState) -> Option<(ActivePair, i64)> needs { OrC } {
-    let now = c_now_unix()
+pub fn AuthState.current_pair(mut s: AuthState) -> Option<(ActivePair, i64)> needs { Pc } {
+    let now = now_unix()
     match s.active_pair {
         .Some(ap) => {
             if now >= ap.expires_at {
@@ -220,8 +220,8 @@ pub fn AuthState.current_pair(mut s: AuthState) -> Option<(ActivePair, i64)> nee
     }
 }
 
-pub fn AuthState.redeem_pair(mut s: AuthState, code: str, device_name: str, host: str) -> remote_proto.PairResponse needs { std.sys.Fs, OrC } {
-    let now = c_now_unix()
+pub fn AuthState.redeem_pair(mut s: AuthState, code: str, device_name: str, host: str) -> remote_proto.PairResponse needs { Pc } {
+    let now = now_unix()
     let trimmed = code.trim()
     let valid = match s.active_pair {
         .Some(ap) => now < ap.expires_at && constant_time_eq(ap.code, trimmed)
@@ -236,8 +236,8 @@ pub fn AuthState.redeem_pair(mut s: AuthState, code: str, device_name: str, host
     // Single-use pairing code: invalidate immediately
     s.active_pair = .None
 
-    let id = c_random_hex(6)
-    let token = c_random_hex(32)
+    let id = random_hex(6)
+    let token = random_hex(32)
     let name = if device_name.trim().is_empty() { "Phone" } else { device_name.trim() }
 
     s.devices.push(DeviceRecord {
@@ -258,7 +258,7 @@ pub fn AuthState.redeem_pair(mut s: AuthState, code: str, device_name: str, host
     }
 }
 
-pub fn AuthState.revoke_device(mut s: AuthState, id: str) -> bool needs { std.sys.Fs, OrC } {
+pub fn AuthState.revoke_device(mut s: AuthState, id: str) -> bool needs { Pc } {
     let kept: Vec<DeviceRecord> = []
     let removed = false
     for i in 0..s.devices.len() {

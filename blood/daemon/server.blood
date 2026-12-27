@@ -35,6 +35,7 @@ priv struct AdminStatusResp {
     pub connected_count: u64 = 0
     pub paired_count: u64 = 0
     pub uinput_ready: bool = false
+    pub input_mode: str = "none"
     pub active_pair: Option<ActivePairJson> = .None
 }
 
@@ -70,7 +71,7 @@ priv struct AdminTunnelResp {
 priv struct HealthResp {
     pub ok: bool = true
     pub app: str = "omarchy-remote"
-    pub version: str = "0.2.1"
+    pub version: str = "0.3.0"
     pub host: str = ""
 }
 
@@ -95,6 +96,7 @@ pub struct Server {
     pub pub_conns: Vec<Conn>
     pub adm_conns: Vec<Conn>
     pub last_broadcast: i64
+    pub last_state: str
     pub last_tunnel_refresh: i64
 }
 
@@ -127,12 +129,13 @@ pub fn Server.bind(pub_port: u16, adm_port: u16) -> Server needs { std.sys.Net }
         pub_conns: []
         adm_conns: []
         last_broadcast: 0
+        last_state: ""
         last_tunnel_refresh: 0
     }
 }
 
 pub fn Server.close(move s: Server) needs { std.sys.Net } {
-    let Server { pub_listener, adm_listener, pub_port: _, adm_port: _, pub_conns, adm_conns, last_broadcast: _, last_tunnel_refresh: _ } = s
+    let Server { pub_listener, adm_listener, pub_port: _, adm_port: _, pub_conns, adm_conns, last_broadcast: _, last_state: _, last_tunnel_refresh: _ } = s
     pub_conns.drain_with { move c => std.sys.Net.close_quiet(move c.fd) }
     adm_conns.drain_with { move c => std.sys.Net.close_quiet(move c.fd) }
     std.sys.Net.close_quiet(move pub_listener)
@@ -350,9 +353,7 @@ priv fn is_device_connected(conns: Vec<Conn>, id: str) -> bool {
     false
 }
 
-priv fn broadcast_state(mut conns: Vec<Conn>, st: remote_proto.HostState) {
-    let ev = remote_proto.ServerEvent { kind: "state", state: .Some(st.clone()) }
-    let json = remote_proto.encode_event(ev)
+priv fn broadcast(mut conns: Vec<Conn>, json: str) {
     let frame = encode_ws_text(json)
     for i in 0..conns.len() {
         if conns[i].is_ws {
@@ -370,7 +371,7 @@ priv fn handle_public_request(
     mut auth: AuthState,
     mut ctrl: ControlState,
     tunnel: TunnelState,
-) -> bool needs { std.sys.Fs, OrC } {
+) -> bool needs { Pc } {
     let (path, query) = split_target(target)
 
     if method == "GET" && path == "/health" {
@@ -413,7 +414,7 @@ priv fn handle_public_request(
                 return false
             },
         }
-        let (resp, mutated) = ctrl.exec_cmd(cmd, tunnel.best_url())
+        let (resp, mutated) = ctrl.exec_cmd(cmd)
         begin_json(mut conn, "200 OK", remote_proto.encode_cmd_resp(resp))
         return mutated
     }
@@ -445,10 +446,10 @@ priv fn handle_admin_request(
     body: str,
     pub_port: u16,
     mut auth: AuthState,
-    ctrl: ControlState,
+    mut ctrl: ControlState,
     mut tunnel: TunnelState,
     mut pub_conns: Vec<Conn>,
-) needs { std.sys.Fs, std.sys.Net, OrC } {
+) needs { std.sys.Net, Pc } {
     let tok = headers.lookup("x-control-token") ?? ""
     if !auth.verify_control(tok) {
         begin_json(mut conn, "401 Unauthorized", "{\"ok\":false,\"error\":\"unauthorized\"}")
@@ -462,6 +463,7 @@ priv fn handle_admin_request(
             .Some((ap, exp)) => .Some(ActivePairJson { code: ap.code, uri: ap.uri, expires_in: exp })
             .None => .None
         }
+        let mode = ctrl.input_mode()
         let resp = AdminStatusResp {
             running: true
             host: ctrl.host.clone()
@@ -471,7 +473,8 @@ priv fn handle_admin_request(
             lan_url: tunnel.lan_url.clone()
             connected_count: count_connected(pub_conns)
             paired_count: auth.devices.len()
-            uinput_ready: ctrl.uinput_fd >= 0
+            uinput_ready: mode != "none"
+            input_mode: mode
             active_pair: ap_json
         }
         begin_json(mut conn, "200 OK", std.json.encode(resp))
@@ -582,8 +585,7 @@ priv fn handle_admin_request(
 priv fn advance_ws_read(
     mut conn: Conn,
     mut ctrl: ControlState,
-    tunnel: TunnelState,
-) -> (bool, bool) needs { std.sys.Net, OrC } {
+) -> (bool, bool) needs { std.sys.Net, Pc } {
     let mutated = false
     for _ in 0..MAX_READ_ITERS {
         let n = std.sys.Net.recv_upto(conn.fd, mut conn.rx, 8192) catch {
@@ -633,7 +635,7 @@ priv fn advance_ws_read(
                             let ev = remote_proto.ServerEvent { kind: "pong", ts: cmd.ts }
                             queue_ws_bytes(mut conn, encode_ws_text(remote_proto.encode_event(ev)))
                         } else if cmd.op == "clip_get" {
-                            let (resp, _m) = ctrl.exec_cmd(cmd, tunnel.best_url())
+                            let (resp, _m) = ctrl.exec_cmd(cmd)
                             let ev = remote_proto.ServerEvent {
                                 kind: if resp.ok { "clipboard" } else { "error" }
                                 text: resp.text
@@ -641,7 +643,7 @@ priv fn advance_ws_read(
                             }
                             queue_ws_bytes(mut conn, encode_ws_text(remote_proto.encode_event(ev)))
                         } else if !cmd.op.is_empty() {
-                            let (resp, m) = ctrl.exec_cmd(cmd, tunnel.best_url())
+                            let (resp, m) = ctrl.exec_cmd(cmd)
                             if m {
                                 mutated = true
                             }
@@ -665,7 +667,7 @@ pub fn Server.poll_once(
     mut auth: AuthState,
     mut ctrl: ControlState,
     mut tunnel: TunnelState,
-) -> bool needs { std.sys.Net, std.sys.Fs, OrC } {
+) -> bool needs { std.sys.Net, Pc } {
     let did_work = false
     let any_mutated = false
 
@@ -678,8 +680,9 @@ pub fn Server.poll_once(
     pub_pending.drain_with { move conn =>
         let alive = true
         if conn.is_ws {
-            let (ws_alive, m) = advance_ws_read(mut conn, mut ctrl, tunnel)
+            let (ws_alive, m) = advance_ws_read(mut conn, mut ctrl)
             alive = ws_alive
+            if !ws_alive { ctrl.release_buttons() }
             if m { any_mutated = true; did_work = true }
         } else if conn.responding {
             alive = flush_tx(mut conn)
@@ -818,7 +821,7 @@ pub fn Server.poll_once(
                             },
                         }
                         let (method, target, headers, _clen) = parse_http_headers(htxt)
-                        handle_admin_request(mut conn, method, target, headers, body, s.pub_port, mut auth, ctrl, mut tunnel, mut s.pub_conns)
+                        handle_admin_request(mut conn, method, target, headers, body, s.pub_port, mut auth, mut ctrl, mut tunnel, mut s.pub_conns)
                         alive = flush_tx(mut conn)
                         break
                     }
@@ -838,14 +841,21 @@ pub fn Server.poll_once(
     adm_kept.drain_with { move c => s.adm_conns.push(move c) }
 
     // Periodic / mutation state broadcast to connected WS clients
-    let now = c_now_unix()
+    let now = now_unix()
     if tunnel.state == "starting" && (now - s.last_tunnel_refresh) >= 5 {
         tunnel.refresh()
         s.last_tunnel_refresh = now
     }
-    if count_connected(s.pub_conns) > 0 && (any_mutated || (now - s.last_broadcast) >= 2) {
-        let st = ctrl.get_state(tunnel.best_url())
-        broadcast_state(mut s.pub_conns, st)
+    let status_new = ctrl.poll_status()
+    if count_connected(s.pub_conns) > 0 && (any_mutated || status_new || now != s.last_broadcast) {
+        // Look every second, but only send after a command or when something differs.
+        // A phone gets the full state when it connects.
+        let ev = remote_proto.ServerEvent { kind: "state", state: .Some(ctrl.get_state(tunnel.best_url())) }
+        let json = remote_proto.encode_event(ev)
+        if any_mutated || json != s.last_state {
+            broadcast(mut s.pub_conns, json)
+            s.last_state = json
+        }
         s.last_broadcast = now
     }
 

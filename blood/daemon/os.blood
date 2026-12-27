@@ -1,0 +1,109 @@
+namespace remote_daemon
+
+/// What the daemon uses on the PC, provided once in `main`.
+pub bundle Pc = { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.os.Libc, FdSys }
+
+const NS_PER_MS: u64 = 1_000_000
+
+pub fn now_ms() -> u64 needs { std.sys.Clock } {
+    std.sys.Clock.now() / NS_PER_MS
+}
+
+pub fn now_unix() -> i64 needs { std.sys.Clock } {
+    std.sys.Clock.wall().ns / 1_000_000_000
+}
+
+pub fn sleep_ms(ms: i64) needs { std.sys.Clock } {
+    std.sys.Clock.sleep(std.time.millis(ms))
+}
+
+pub fn hostname() -> str needs { std.sys.Env } {
+    let name = std.sys.Env.hostname() catch {
+        std.sys.IoError { .. } => "omarchy",
+    }
+    if name.is_empty() { "omarchy" } else { name }
+}
+
+pub fn set_mode(path: str, mode: u32) needs { std.os.Libc } {
+    let fd = std.os.open(path, 0, 0) catch {
+        std.os.Errno { .. } => return,
+    }
+    std.os.fchmod(fd.borrow().raw_fd(), mode) catch {
+        std.os.Errno { .. } => {},
+    }
+    std.os.close_quiet(move fd)
+}
+
+pub fn random_hex(nbytes: u64) -> str needs { std.sys.Random } {
+    let raw = std.sys.Random.bytes(nbytes) catch {
+        std.os.Errno { .. } => return "",
+    }
+    let out = std.bytes.Bytes.with_capacity(nbytes * 2)
+    for b in raw {
+        out.push_hex(b.to_u64(), 2, .Lower)
+    }
+    out.to_str() ?? ""
+}
+
+priv fn exit_code(status: std.sys.Exit) -> i32 {
+    match status {
+        .Code { code } => code.to_i32()
+        _ => -1
+    }
+}
+
+/// Run a shell command and keep up to `max_out` bytes of its output.
+pub fn run_cmd(cmd: str, max_out: u64) -> (i32, str) needs { std.sys.Process, std.sys.Env } {
+    run_cmd_env(cmd, max_out, .None)
+}
+
+pub fn run_cmd_env(cmd: str, max_out: u64, env: Option<Vec<str>>) -> (i32, str) needs { std.sys.Process, std.sys.Env } {
+    let sh = std.sys.shell_command(cmd)
+    sh.env = env.clone()
+    sh.stderr = .Null
+    let out = std.sys.run_bytes(sh, max_out) catch {
+        std.sys.IoError { .. } => return (-1, ""),
+    }
+    let text = std.text.from_utf8_slice(out.stdout.view_of()) catch {
+        std.Malformed { .. } => return (-1, ""),
+    }
+    (if out.truncated { -1 } else { exit_code(out.status) }, text)
+}
+
+pub fn run_cmd_quiet(cmd: str) -> i32 needs { std.sys.Process, std.sys.Env } {
+    let (rc, _out) = run_cmd(cmd, 4096)
+    rc
+}
+
+/// Run a shell command with `data` piped to stdin (never passed in argv).
+pub fn run_cmd_stdin(cmd: str, data: str, env: Option<Vec<str>>) -> i32 needs { std.sys.Process, std.sys.Env } {
+    let sh = std.sys.shell_command(cmd)
+    sh.env = env.clone()
+    // wl-copy stays behind to serve the clipboard, so it must not hold a pipe of ours.
+    let opts = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true }
+    let child = std.sys.spawn_io(sh, opts) catch {
+        std.sys.IoError { .. } => return -1,
+    }
+    child.write_all(std.bytes.of_str(data).view_of()) catch {
+        std.sys.IoError { .. } => {
+            (move child).abort()
+            return -1
+        },
+    }
+    child.close_stdin()
+    let status = (move child).wait() catch {
+        std.sys.IoError { .. } => return -1,
+    }
+    exit_code(status)
+}
+
+pub fn constant_time_eq(a: str, b: str) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    let diff: u8 = 0
+    for i in 0..a.len() {
+        diff = diff | (a.byte(i) ^ b.byte(i))
+    }
+    diff == 0
+}
