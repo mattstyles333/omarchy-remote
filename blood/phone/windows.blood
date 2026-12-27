@@ -1,0 +1,104 @@
+/// The windows tab: open windows by workspace, actions on the focused one, quick actions, then power.
+namespace remote_ui
+
+priv fn window_row(s: RemoteState, mut v: ui.View<Msg>, i: u64) {
+    let look = s.look
+    let w = s.host.windows[i]
+    let title = if (w.title != "") { w.title.clone() } else { w.class_name.clone() }
+    let said = "${title}, ${w.class_name}, workspace ${w.ws}${if (w.focused) { ", focused" } else { "" }}"
+    v.stack("win_${i}", ui.Box { w: .Fill, h: .Hug, min_h: 60.0 }) { mut v =>
+        icon_key_base(mut v, look, said, if (w.focused) { .Quiet } else { .Plain }, .WinFocus { addr: w.addr.clone() })
+        v.row("art", ui.Box { w: .Fill, h: .Hug, min_h: 60.0, gap: 12.0, align: .Center, pad: ui.Insets { left: 8.0, right: 12.0, top: 6.0, bottom: 6.0 } }) { mut v =>
+            let mark = v.style(ui.Style { bg: .Some(if (w.focused) { look.accent } else { ui.Color.clear() }), radius: 2.0 })
+            v.rect("mark", ui.Box { w: .Fixed { pt: 4.0 }, h: .Fixed { pt: 36.0 }, style: mark })
+            v.col("words", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                one_line(mut v, look, "title", .Body, title, look.ink)
+                one_line(mut v, look, "app", .Meta, if (w.floating) { "${w.class_name}, floating" } else { w.class_name.clone() }, look.soft)
+            }
+            v.decorative()
+        }
+        v.decorative()
+    }
+    if (w.focused) {
+        v.grid("acts_${i}", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets { bottom: 4.0 } }, [.Fr { n: 1.25 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }]) { mut v =>
+            word_key(mut v, look, "full", "Fullscreen", .Quiet, 48.0, .WinFullscreen)
+            word_key(mut v, look, "float", "Float", .Quiet, 48.0, .WinFloat)
+            word_key(mut v, look, "close", "Close", .Quiet, 48.0, .WinClose { addr: w.addr.clone() }, "Close ${title}")
+        }
+    }
+}
+
+pub fn draw_windows(s: RemoteState, mut v: ui.View<Msg>) {
+    let look = s.look
+    let host = s.host
+
+    v.scroll("win_scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("wins", ui.Box { w: .Fill, h: .Hug, gap: 4.0, pad: ui.Insets { left: 16.0, top: 4.0, right: 16.0, bottom: 20.0 } }) { mut v =>
+            if (host.windows.len() == 0) {
+                kit.empty(mut v, look, "none", "No open windows", "Windows you open on the PC show up here.")
+            } else {
+                // Workspaces come sorted; windows are grouped under each in turn.
+                for g in 0..host.workspaces.len() {
+                    let id = host.workspaces[g].id
+                    let any = false
+                    for i in 0..host.windows.len() {
+                        if (host.windows[i].ws != id) { continue }
+                        if (!any) {
+                            any = true
+                            v.spacer("sp_${id}", .Fill, .Fixed { pt: 6.0 })
+                            kit.text(mut v, look, "ws_${id}", .Meta, "Workspace ${id}", .Soft)
+                        }
+                        window_row(s, mut v, i)
+                    }
+                }
+                // Windows on a workspace the PC did not list.
+                for i in 0..host.windows.len() {
+                    let listed = false
+                    for g in 0..host.workspaces.len() {
+                        if (host.workspaces[g].id == host.windows[i].ws) { listed = true }
+                    }
+                    if (!listed) { window_row(s, mut v, i) }
+                }
+            }
+
+            if (host.macros.len() > 0) {
+                v.spacer("sp_macros", .Fill, .Fixed { pt: 12.0 })
+                v.grid("macros", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }, [.Fr { n: 1.0 }, .Fr { n: 1.0 }]) { mut v =>
+                    for i in 0..host.macros.len() {
+                        let m = host.macros[i]
+                        word_key(mut v, look, "m_${m.id}", m.label.clone(), .Quiet, 52.0, .RunMacro { id: m.id.clone() })
+                    }
+                }
+            }
+
+            v.spacer("sp_power", .Fill, .Fixed { pt: 20.0 })
+            v.col("power", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                kit.hold_button(mut v, look, "hold_lock", "Hold to lock", HOLD_LOCK, s.hold, |step| .PowerHold(step), true)
+                kit.hold_button(mut v, look, "hold_dpms", "Hold to turn display off", HOLD_DPMS_OFF, s.hold, |step| .PowerHold(step), true)
+                kit.hold_button(mut v, look, "hold_sleep", "Hold to sleep", HOLD_SUSPEND, s.hold, |step| .PowerHold(step), true)
+                word_key(mut v, look, "wake", "Wake display", .Plain, 52.0, .PowerWake)
+            }
+        }
+    }
+}
+
+pub fn handle_power_hold(mut s: RemoteState, step: kit.HoldStep, mut cmds: ui.Cmds<Msg>) {
+    match step {
+        .Down { id, item } => {
+            s.hold.id = id
+            s.hold.item = item
+            cmds.after(std.time.millis(kit.HOLD_MS), .PowerHold(.Due { turn: 0u32 }))
+        }
+        .Drop => { s.hold.id = ui.NO_KEY }
+        .Due { turn: _ } => {
+            if (s.hold.id.is_none()) { return }
+            let item = s.hold.item
+            s.hold.id = ui.NO_KEY
+            s.out.buzz("hold", s.prefs.haptics)
+            if (item == HOLD_LOCK) { s.out.send_cmd(remote_proto.RemoteCommand.power("lock")) }
+            else if (item == HOLD_DPMS_OFF) { s.out.send_cmd(remote_proto.RemoteCommand.power("dpms_off")) }
+            else if (item == HOLD_SUSPEND) { s.out.send_cmd(remote_proto.RemoteCommand.power("suspend")) }
+        }
+        .Tap { id: _, item: _ } => { s.hold.id = ui.NO_KEY }
+    }
+}

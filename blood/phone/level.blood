@@ -1,0 +1,40 @@
+/// A finger on a volume or brightness bar: the fill follows at once, the PC hears it at most 20 times a second.
+namespace remote_ui
+
+pub const LEVEL_START: u32 = 0u32
+pub const LEVEL_MOVE: u32 = 1u32
+pub const LEVEL_END: u32 = 2u32
+pub const LEVEL_CANCEL: u32 = 3u32
+/// A screen reader's activation, which cannot drag.
+pub const LEVEL_TAP: u32 = 4u32
+
+priv const EVERY_NS: u64 = 50000000u64
+/// How long after release the PC's older values are ignored.
+priv const SETTLE_NS: u64 = 900000000u64
+
+pub fn RemoteState.set_level(mut s: RemoteState, kind: LevelKind, pct: i32, phase: u32) {
+    let value = std.num.clamp(pct, 0, 100)
+    // A scroll that began on the bar: nothing was meant.
+    if (phase == LEVEL_CANCEL) {
+        s.level_drag = .None
+        return
+    }
+    if (kind == .Volume) { s.vol_pct = value } else { s.bright_pct = value }
+    // A touch may still turn into a scroll, so it shows but does not send.
+    if (phase == LEVEL_START) {
+        s.level_drag = .Some(kind)
+        return
+    }
+    let last = phase == LEVEL_END || phase == LEVEL_TAP
+    if (last) {
+        s.level_drag = .None
+        let until = s.now_ns + SETTLE_NS
+        if (kind == .Volume) { s.vol_hold_ns = until } else { s.bright_hold_ns = until }
+        s.out.buzz("tick", s.prefs.haptics)
+    }
+    if (last || s.now_ns.saturating_sub(s.level_sent_ns) >= EVERY_NS) {
+        s.level_sent_ns = s.now_ns
+        let cmd = if (kind == .Volume) { remote_proto.RemoteCommand.vol_set(value) } else { remote_proto.RemoteCommand.bright_set(value) }
+        s.out.send_cmd(cmd)
+    }
+}
