@@ -1,0 +1,95 @@
+/// One finger on the trackpad: pointer acceleration with sub-pixel carry, tap to click, tap then drag.
+namespace remote_ui
+
+/// A touch this soon after a tap, that then moves, holds the left button.
+priv const DRAG_GAP_NS: u64 = 250000000u64
+priv const TAP_NS: u64 = 250000000u64
+/// Finger travel in dp below which a touch is still a tap.
+priv const TAP_SLOP: f32 = 8.0
+priv const DRAG_SLOP: f32 = 3.0
+
+@derive(Copy)
+pub struct Pad {
+    pub active: bool = false
+    pub dragging: bool = false
+    /// The pad has moved the cursor once, so the hint has done its job.
+    pub used: bool = false
+    armed: bool = false
+    x: f32 = 0.0
+    y: f32 = 0.0
+    carry_x: f32 = 0.0
+    carry_y: f32 = 0.0
+    travel: f32 = 0.0
+    down_ns: u64 = 0
+    move_ns: u64 = 0
+    tap_ns: u64 = 0
+}
+
+/// Gain for a finger speed in dp per millisecond: under 1 when slow, for precision, and about 4 in a fast swipe.
+priv fn gain(speed: f32) -> f32 {
+    let t = std.num.clamp((speed - 0.1) / 1.4, 0.0, 1.0)
+    0.7 + 3.3 * t * t * (3.0 - 2.0 * t)
+}
+
+pub fn Pad.down(mut p: Pad, x: f32, y: f32, t_ns: u64) {
+    p.active = true
+    p.armed = p.tap_ns != 0u64 && t_ns.saturating_sub(p.tap_ns) < DRAG_GAP_NS
+    p.x = x
+    p.y = y
+    p.carry_x = 0.0
+    p.carry_y = 0.0
+    p.travel = 0.0
+    p.down_ns = t_ns
+    p.move_ns = t_ns
+}
+
+pub fn Pad.moved_to(mut p: Pad, x: f32, y: f32, t_ns: u64, sensitivity: f32, mut out: Out) {
+    let fx = x - p.x
+    let fy = y - p.y
+    p.x = x
+    p.y = y
+    let dist = std.f32.sqrt(fx * fx + fy * fy)
+    p.travel += dist
+    let ms = std.num.clamp(t_ns.saturating_sub(p.move_ns).to_f32() / 1000000.0, 4.0, 50.0)
+    p.move_ns = t_ns
+    if (p.armed && !p.dragging && p.travel > DRAG_SLOP) {
+        p.dragging = true
+        out.send_cmd(remote_proto.RemoteCommand { op: "btn_down", btn: "left" })
+    }
+    let k = sensitivity * gain(dist / ms)
+    p.carry_x += fx * k
+    p.carry_y += fy * k
+    let dx = p.carry_x.to_i32()
+    let dy = p.carry_y.to_i32()
+    p.carry_x -= dx.to_f32()
+    p.carry_y -= dy.to_f32()
+    if (dx != 0 || dy != 0) {
+        p.used = true
+        out.send_cmd(remote_proto.RemoteCommand.r#move(dx, dy))
+    }
+}
+
+pub fn Pad.up(mut p: Pad, kind: u32, t_ns: u64, haptics: bool, mut out: Out) {
+    p.active = false
+    p.armed = false
+    if (p.dragging) {
+        p.release(mut out)
+        p.tap_ns = 0u64
+        return
+    }
+    if (kind == ui.engine.EV_UP && p.travel < TAP_SLOP && t_ns.saturating_sub(p.down_ns) < TAP_NS) {
+        out.send_cmd(remote_proto.RemoteCommand.click("left"))
+        out.buzz("tick", haptics)
+        p.tap_ns = t_ns
+    } else {
+        p.tap_ns = 0u64
+    }
+}
+
+/// Lets go of a dragged button. Safe to call at any time.
+pub fn Pad.release(mut p: Pad, mut out: Out) {
+    if (p.dragging) {
+        p.dragging = false
+        out.send_cmd(remote_proto.RemoteCommand { op: "btn_up", btn: "left" })
+    }
+}

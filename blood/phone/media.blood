@@ -1,0 +1,96 @@
+/// The media tab: what is playing, transport keys, volume and brightness bars you drag, and the clipboard.
+namespace remote_ui
+
+/// The value a bar shows: the finger's while held or just let go, then the PC's.
+priv fn level_of(s: RemoteState, kind: LevelKind) -> i32 {
+    let hold = if (kind == .Volume) { s.vol_hold_ns } else { s.bright_hold_ns }
+    if (s.level_drag == .Some(kind) || s.now_ns < hold) {
+        if (kind == .Volume) { s.vol_pct } else { s.bright_pct }
+    } else if (kind == .Volume) {
+        s.host.volume
+    } else {
+        s.host.brightness
+    }
+}
+
+priv fn bar(s: RemoteState, mut v: ui.View<Msg>, key: str, name: str, kind: LevelKind, dim: bool) {
+    let look = s.look
+    let value = std.num.clamp(level_of(s, kind), 0, 100)
+    // The fill is sized from the page: 16 dp margins, and the mute key beside volume.
+    let room = std.num.max<f32>(s.width - 32.0 - (if (kind == .Volume) { 96.0 } else { 0.0 }), 100.0)
+    let filled = std.num.max<f32>(room * value.to_f32() / 100.0, 3.0)
+    let track = v.style(ui.Style { bg: .Some(look.ink.with_alpha(0.018)), radius: look.corner_control, clip_children: true })
+    v.stack(key, ui.Box { w: .Fill, h: .Fixed { pt: 72.0 }, style: track }) { mut v =>
+        v.row("fill", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            let fill = v.style(ui.Style { bg: .Some(look.ink.with_alpha(if (dim) { 0.035 } else { 0.11 })) })
+            v.rect("on", ui.Box { w: .Fixed { pt: filled - 3.0 }, h: .Fixed { pt: 72.0 }, style: fill })
+            let edge = v.style(ui.Style { bg: .Some(if (dim) { look.soft } else { look.accent }) })
+            v.rect("edge", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fixed { pt: 72.0 }, style: edge })
+        }
+        v.decorative()
+        v.row("words", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .SpaceBetween, pad: ui.Insets { left: 16.0, right: 16.0 } }) { mut v =>
+            kit.text_end(mut v, look, "name", .Body, name, .Ink)
+            kit.text_end(mut v, look, "value", .Number, if (dim) { "Muted" } else { "${value}%" }, .Ink)
+        }
+        v.decorative()
+        let none = ui.Color.clear()
+        let st = v.style(ui.Style {
+            bg: .Some(none), hover_bg: .Some(none), pressed_bg: .Some(none)
+            color: .Some(none), hover_color: .Some(none), pressed_color: .Some(none)
+            font: ui.Font.sized(1.0, look.body.face)
+        })
+        // A screen reader cannot drag: it steps up, and from full starts again low.
+        let up = if (value >= 100) { 10 } else { std.num.min<i32>(value + 10, 100) }
+        v.button_box("hit", "${name}, ${value} percent. Drag to set, or tap twice to step up.", .Fill, .Fill, st, .Level { kind, pct: up, phase: LEVEL_TAP })
+        v.on_drag { ev =>
+            let at = (ev.ratio_x() * 100.0 + 0.5).to_i32()
+            let phase = match ev.kind {
+                .Start => LEVEL_START
+                .Move => LEVEL_MOVE
+                .End => LEVEL_END
+                .Cancel => LEVEL_CANCEL
+            }
+            Option<Msg>.Some(Msg.Level { kind, pct: at, phase })
+        }
+    }
+}
+
+pub fn draw_media(s: RemoteState, mut v: ui.View<Msg>) {
+    let look = s.look
+    let host = s.host
+    let playing = host.media_status == "Playing"
+
+    v.scroll("media_scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("media", ui.Box { w: .Fill, h: .Hug, gap: 12.0, pad: ui.Insets { left: 16.0, top: 40.0, right: 16.0, bottom: 16.0 } }) { mut v =>
+            let title = if (host.media_title != "") { host.media_title.clone() } else { "Nothing playing" }
+            one_line(mut v, look, "title", .Title, title, look.ink, .Center)
+            let sub = if (host.media_artist != "") { host.media_artist.clone() } else { host.media_status.clone() }
+            one_line(mut v, look, "artist", .Body, sub, look.soft, .Center)
+
+            v.grid("transport", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }, [.Fr { n: 1.0 }, .Fr { n: 1.6 }, .Fr { n: 1.0 }]) { mut v =>
+                icon_key(mut v, look, "prev", .Prev, "Previous track", .Quiet, 96.0, .MediaAction { action: "prev" }, 30.0)
+                let art: Icon = if (playing) { .Pause } else { .Play }
+                icon_key(mut v, look, "pp", art, if (playing) { "Pause" } else { "Play" }, .Filled, 96.0, .MediaAction { action: "play_pause" }, 36.0)
+                icon_key(mut v, look, "next", .Next, "Next track", .Quiet, 96.0, .MediaAction { action: "next" }, 30.0)
+            }
+            v.spacer("gap1", .Fill, .Fixed { pt: 24.0 })
+
+            v.grid("vol_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }, [.Fr { n: 1.0 }, .Fixed { pt: 88.0 }]) { mut v =>
+                bar(s, mut v, "vol", "Volume", .Volume, host.muted)
+                word_key(mut v, look, "mute", if (host.muted) { "Unmute" } else { "Mute" }, if (host.muted) { .Lit } else { .Quiet }, 72.0, .VolMute)
+            }
+            if (host.brightness >= 0) {
+                bar(s, mut v, "bright", "Brightness", .Brightness, false)
+            }
+            v.spacer("gap2", .Fill, .Fixed { pt: 8.0 })
+
+            v.grid("clip", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }, [.Fr { n: 1.0 }, .Fr { n: 1.0 }]) { mut v =>
+                word_key(mut v, look, "push", "Send clipboard", .Quiet, 56.0, .ClipPush, "Send this phone's clipboard to the PC")
+                word_key(mut v, look, "pull", "Get clipboard", .Quiet, 56.0, .ClipPull, "Copy the PC's clipboard to this phone")
+            }
+            if (s.clipboard != "") {
+                one_line(mut v, look, "preview", .Meta, s.clipboard.clone(), look.soft, .Center)
+            }
+        }
+    }
+}

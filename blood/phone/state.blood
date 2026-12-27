@@ -2,25 +2,29 @@
 namespace remote_ui
 
 @derive(Copy, Eq)
-pub enum Tab { Trackpad, Controls, Hyprland, Connect }
+pub enum Tab { Trackpad, Keys, Media, Windows }
 
 pub fn Tab.index(t: Tab) -> u64 {
     match t {
         .Trackpad => 0u64
-        .Controls => 1u64
-        .Hyprland => 2u64
-        .Connect => 3u64
+        .Keys => 1u64
+        .Media => 2u64
+        .Windows => 3u64
     }
 }
 
 pub fn Tab.from_index(i: u64) -> Tab {
     match i {
-        1u64 => .Controls
-        2u64 => .Hyprland
-        3u64 => .Connect
+        1u64 => .Keys
+        2u64 => .Media
+        3u64 => .Windows
         _ => .Trackpad
     }
 }
+
+/// Which level bar a finger is on.
+@derive(Copy, Eq)
+pub enum LevelKind { Volume, Brightness }
 
 /// Power hold-button item IDs for `kit.hold_button`.
 pub const HOLD_LOCK: u64 = 1u64
@@ -30,24 +34,25 @@ pub const HOLD_SUSPEND: u64 = 3u64
 /// UI messages dispatched from view controls to `RemoteApp.on`.
 @derive(Eq)
 pub enum Msg {
-    Noop
     SelectTab { tab: u64 }
+    OpenSettings
+    CloseSettings
+    ShowManual
+    AskUnpair
+    KeepPaired
     ClickBtn { btn: str }
     TapKey { key: str }
-    ToggleKeyboard
     ToggleMod { mod_name: str }
-    SendText
+    SendText { enter: bool }
     Shortcut { key: str }
     MediaAction { action: str }
-    VolDelta { delta: i32 }
     VolMute
-    BrightDelta { delta: i32 }
+    Level { kind: LevelKind, pct: i32, phase: u32 }
     ClipPush
     ClipPull
     PowerWake
     PowerHold(kit.HoldStep)
     WsSwitch { ws: i32 }
-    WsDelta { delta: i32 }
     WinFocus { addr: str }
     WinFloat
     WinFullscreen
@@ -57,9 +62,7 @@ pub enum Msg {
     PairPaste
     PairManual
     Reconnect
-    Disconnect
     Unpair
-    FocusField { name: str }
     PickTheme { theme: kit.Theme }
     SensDelta { delta: f64 }
     ToggleNaturalScroll { on: bool }
@@ -191,8 +194,12 @@ pub struct RemoteState {
     pub host: remote_proto.HostState = remote_proto.HostState {}
     pub clipboard: str = ""
     pub prefs: remote_proto.PrefsPayload = remote_proto.PrefsPayload {}
-    pub tab: Tab = .Connect
-    pub keyboard_open: bool = false
+    pub tab: Tab = .Trackpad
+    /// True once Kotlin has said whether this phone is paired, so the pairing screen never flashes.
+    pub seen_conn: bool = false
+    pub settings_open: bool = false
+    pub manual_open: bool = false
+    pub unpair_ask: bool = false
     pub mods: Mods = Mods {}
     pub hold: kit.Hold = kit.no_hold()
     pub fields: Fields = Fields {}
@@ -211,14 +218,18 @@ pub struct RemoteState {
     pub last_tap_x: f32 = 0.0
     pub last_tap_y: f32 = 0.0
 
-    // Trackpad gesture state
-    pub pad_active: bool = false
-    pub pad_last_x: f32 = 0.0
-    pub pad_last_y: f32 = 0.0
-    pub pad_down_ns: u64 = 0
-    pub pad_moved: f32 = 0.0
-    pub pad_cursor_x: f32 = 0.5
-    pub pad_cursor_y: f32 = 0.5
+    pub pad: Pad = Pad {}
+
+    /// Workspace just tapped, shown as active until the PC reports back.
+    pub pending_ws: i32 = 0
+
+    // Volume and brightness bars. A held or just-released bar ignores the PC's older value.
+    pub level_drag: Option<LevelKind> = .None
+    pub vol_pct: i32 = 0
+    pub bright_pct: i32 = 0
+    pub level_sent_ns: u64 = 0
+    pub vol_hold_ns: u64 = 0
+    pub bright_hold_ns: u64 = 0
 
     // Theme request waiting for `app.blood` to trigger `kit.Shift`
     pub pending_theme: Option<kit.Theme> = .None
@@ -226,13 +237,18 @@ pub struct RemoteState {
 
 pub fn RemoteState.new(look: kit.Look) -> RemoteState {
     let s = RemoteState { look }
-    s.fields.add("type_bar", "Type or swipe to send…", .Message, .Send, true)
-    s.fields.add("pair_url", "https://…opentunnel.xyz", .Text, .Next, false)
+    s.fields.add("type_bar", "Type here", .Message, .Send, false)
+    s.fields.add("pair_url", "Link address", .Text, .Next, false)
     s.fields.add("pair_code", "Pair code", .Text, .Done, false)
     s.fields.dress(look)
     s
 }
 
+pub fn RemoteState.connected(s: RemoteState) -> bool { s.conn.status == "connected" }
+
+/// The pairing and settings page: forced while unpaired, otherwise opened from the top bar.
+pub fn RemoteState.pairing(s: RemoteState) -> bool { s.seen_conn && !s.conn.paired }
+
 pub fn pad_surface_id() -> ui.Id {
-    ui.key("remote").child("trackpad").child("pad_surface")
+    ui.key("remote").child("shell").child("body").child("trackpad").child("pad_surface")
 }
