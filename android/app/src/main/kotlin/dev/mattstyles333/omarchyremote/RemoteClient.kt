@@ -3,10 +3,12 @@ package dev.mattstyles333.omarchyremote
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -62,8 +64,18 @@ class RemoteClient(
 
     private var backoffMs = 1_000L
     private var lastPingSentAt = 0L
-    private var lastMoveSentAt = 0L
-    private var lastScrollSentAt = 0L
+    // Pointer and scroll travel not yet sent: added up between frames, never dropped.
+    private var moveX = 0
+    private var moveY = 0
+    private var scrollX = 0
+    private var scrollY = 0
+    private var lastTravelSentAt = 0L
+    private var travelScheduled = false
+    private val travelRunnable = Runnable { flushTravel() }
+
+    // A mouse button the PC may still think is held, and whether it still needs letting go.
+    private var heldButton: String? = null
+    private var releaseOwed: String? = null
     private var pendingClipPull = false
 
     private val reconnectRunnable = Runnable {
@@ -157,6 +169,8 @@ class RemoteClient(
     }
 
     fun disconnect() {
+        flushTravel()
+        releaseHeld()
         wantConnected = false
         main.removeCallbacks(reconnectRunnable)
         main.removeCallbacks(pingRunnable)
@@ -175,24 +189,82 @@ class RemoteClient(
     fun sendCommand(cmd: JsonObject, expectClipboard: Boolean = false) {
         if (!prefs.isPaired) return
         val op = cmd["op"]?.jsonPrimitive?.contentOrNull.orEmpty()
-        val now = System.currentTimeMillis()
-        if (op == "move" && now - lastMoveSentAt < MIN_HIGH_FREQ_MS) return
-        if (op == "scroll" && now - lastScrollSentAt < MIN_HIGH_FREQ_MS) return
-        if (op == "move") lastMoveSentAt = now
-        if (op == "scroll") lastScrollSentAt = now
+        if (op == "move" || op == "scroll") {
+            val dx = cmd["dx"]?.jsonPrimitive?.intOrNull ?: 0
+            val dy = cmd["dy"]?.jsonPrimitive?.intOrNull ?: 0
+            if (op == "move") {
+                moveX += dx
+                moveY += dy
+            } else {
+                scrollX += dx
+                scrollY += dy
+            }
+            val wait = lastTravelSentAt + MIN_HIGH_FREQ_MS - SystemClock.uptimeMillis()
+            if (wait <= 0L) {
+                flushTravel()
+            } else if (!travelScheduled) {
+                travelScheduled = true
+                main.postDelayed(travelRunnable, wait)
+            }
+            return
+        }
+        // Travel already made lands before the click or key that follows it.
+        flushTravel()
 
         if (expectClipboard) pendingClipPull = true
 
+        val button = cmd["btn"]?.jsonPrimitive?.contentOrNull ?: "left"
+        if (op == "btn_up") heldButton = null
+
         val payload = cmd.toString()
-        val socket = ws
-        if (socket != null && socket.send(payload)) {
+        if (ws?.send(payload) == true && status == "connected") {
+            if (op == "btn_down") heldButton = button
             return
         }
+        // Never press a button late or over a second path: its release could get there first.
+        if (op == "btn_down") return
+        if (op == "btn_up") releaseOwed = button
         // Fallback to HTTPS POST for discrete actions while WS is reconnecting.
-        if (op != "move" && op != "scroll") {
-            postCommandFallback(payload, expectClipboard)
+        postCommandFallback(payload, expectClipboard)
+    }
+
+    /** Lets go of a held mouse button, now or as soon as the PC can be reached again. */
+    fun releaseHeld() {
+        val button = heldButton ?: return
+        heldButton = null
+        val payload = buttonUp(button)
+        if (ws?.send(payload) != true || status != "connected") {
+            releaseOwed = button
+            postCommandFallback(payload, false)
         }
     }
+
+    private fun buttonUp(button: String): String = buildJsonObject {
+        put("op", "btn_up")
+        put("btn", button)
+    }.toString()
+
+    private fun flushTravel() {
+        main.removeCallbacks(travelRunnable)
+        travelScheduled = false
+        val socket = ws
+        // Travel made while out of reach is stale by the time the PC is back.
+        if (status == "connected" && socket != null) {
+            if (moveX != 0 || moveY != 0) socket.send(travel("move", moveX, moveY))
+            if (scrollX != 0 || scrollY != 0) socket.send(travel("scroll", scrollX, scrollY))
+            lastTravelSentAt = SystemClock.uptimeMillis()
+        }
+        moveX = 0
+        moveY = 0
+        scrollX = 0
+        scrollY = 0
+    }
+
+    private fun travel(op: String, dx: Int, dy: Int): String = buildJsonObject {
+        put("op", op)
+        put("dx", dx)
+        put("dy", dy)
+    }.toString()
 
     fun consumePendingClipPull(): Boolean {
         val flag = pendingClipPull
@@ -201,15 +273,20 @@ class RemoteClient(
     }
 
     fun shutdown() {
+        flushTravel()
+        releaseHeld()
         wantConnected = false
         main.removeCallbacks(reconnectRunnable)
         main.removeCallbacks(pingRunnable)
-        ws?.cancel()
+        ws?.close(1000, "client shutdown")
         ws = null
         client.dispatcher.executorService.shutdown()
     }
 
     private fun openWebSocket() {
+        // The old socket may be dead without knowing it, so say it again once the new one is open.
+        releaseOwed = heldButton ?: releaseOwed
+        releaseHeld()
         ws?.cancel()
         ws = null
         main.removeCallbacks(pingRunnable)
@@ -228,6 +305,7 @@ class RemoteClient(
                     if (ws !== webSocket) return@post
                     backoffMs = 1_000L
                     emitConn("connected", "")
+                    releaseOwed?.let { if (webSocket.send(buttonUp(it))) releaseOwed = null }
                     main.removeCallbacks(pingRunnable)
                     main.postDelayed(pingRunnable, 500L)
                 }
@@ -246,6 +324,8 @@ class RemoteClient(
                     if (ws !== webSocket) return@post
                     ws = null
                     main.removeCallbacks(pingRunnable)
+                    releaseOwed = heldButton ?: releaseOwed
+                    heldButton = null
                     if (wantConnected) {
                         emitConn("disconnected", reason)
                         scheduleReconnect()
@@ -265,6 +345,8 @@ class RemoteClient(
                     if (ws !== webSocket) return@post
                     ws = null
                     main.removeCallbacks(pingRunnable)
+                    releaseOwed = heldButton ?: releaseOwed
+                    heldButton = null
                     if (response?.code == 401) {
                         wantConnected = false
                         emitConn("error", msg)
@@ -309,7 +391,13 @@ class RemoteClient(
             "error" -> {
                 val err = obj["error"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 if (err.isNotBlank()) {
-                    main.post { emitConn(status, err) }
+                    main.post {
+                        emitConn(status, err)
+                        main.postDelayed(
+                            { if (lastError == err && status == "connected") emitConn(status, "") },
+                            ERROR_SHOWN_MS,
+                        )
+                    }
                 }
             }
         }
@@ -383,5 +471,6 @@ class RemoteClient(
         private const val PING_INTERVAL_MS = 15_000L
         private const val MAX_BACKOFF_MS = 15_000L
         private const val MIN_HIGH_FREQ_MS = 8L // ~125 Hz max
+        private const val ERROR_SHOWN_MS = 4_000L
     }
 }
