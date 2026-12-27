@@ -5,7 +5,7 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
-val bloodVersion = "0.0.24"
+val bloodVersion = "0.0.25"
 val remoteNdk = "30.0.16248370"
 
 /** Builds the Blood phone package into an arm64 shared library for the APK. */
