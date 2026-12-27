@@ -25,23 +25,13 @@ opentunnel route list
 
 Make sure OpenTunnel forwards to `127.0.0.1:17842` (public port), **never** `127.0.0.1:17843` (local admin port).
 
-## `/dev/uinput` vs `ydotool` / `wtype`
+## The phone connects but nothing moves
 
-For smooth trackpad and keyboard input, `omarchy-remoted` prefers `/dev/uinput`. Check access:
+The daemon talks to the running Hyprland session directly. No root access, `ydotool` or `/dev/uinput` rule is needed.
 
-```bash
-test -w /dev/uinput && echo "writable" || echo "not writable"
-```
-
-If it is not writable, run these once and log out/back in:
-
-```bash
-echo 'KERNEL=="uinput", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"' | sudo tee /etc/udev/rules.d/99-omarchy-uinput.rules
-sudo udevadm control --reload-rules && sudo udevadm trigger /dev/uinput
-sudo usermod -aG input "$USER"
-```
-
-If you cannot grant `/dev/uinput` access, ensure `ydotool` or `wtype` is installed as a fallback.
+1. Check the version: `~/.local/bin/omarchy-remoted --version` must be 0.3.0 or newer. Older versions cannot control Omarchy 4's Hyprland. Update with `bin/omarchy-remote-setup --download`.
+2. Open the **Remote** panel. **Input** should say **Working**. If it says **Not available**, no Hyprland session answered: log in to the desktop, or restart the daemon.
+3. When Hyprland refuses a command, the phone shows an error and the reason is in the log: `journalctl --user -u omarchy-remoted -n 50 --no-pager`.
 
 ## QR code & pairing tips
 

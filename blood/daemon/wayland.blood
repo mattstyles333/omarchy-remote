@@ -52,7 +52,7 @@ const AXIS_SOURCE_CONTINUOUS: u32 = 2
 const SEAT_CAP_KEYBOARD: u32 = 2
 const KEYMAP_XKB_V1: u32 = 1
 
-const REPLY_TIMEOUT_MS: u64 = 1000
+const REPLY_TIMEOUT_MS: u64 = 3000
 const RETRY_MS: u64 = 1000
 
 /// Used only when the PC has no keyboard to copy a layout from.
@@ -554,7 +554,6 @@ priv fn Link.type_run(mut k: Link, chars: [u32], keys: [u32]) needs { std.os.Lib
         n += 1
         if n % TEXT_BATCH == 0 { k.roundtrip(k.alloc_id())? }
     }
-    k.roundtrip(k.alloc_id())?
 }
 
 /// Type `text` into the focused window.

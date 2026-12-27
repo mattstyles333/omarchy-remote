@@ -3,7 +3,7 @@ namespace remote_daemon
 // The running Hyprland: which instance it is, and requests over its socket.
 
 /// How long Hyprland may take to answer before we give up.
-const HYPR_TIMEOUT_NS: u64 = 1_000_000_000
+const HYPR_TIMEOUT_NS: u64 = 2_000_000_000
 
 pub struct Hypr {
     runtime_dir: str

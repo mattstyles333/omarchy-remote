@@ -20,13 +20,12 @@ const KEY_SPACE: u32 = 57
 const ERR_POINTER: str = "The PC can't move the cursor"
 const ERR_KEYS: str = "The PC can't press keys"
 
-
 const LUA_FLOAT: str = "hl.dsp.window.float({ action = \"toggle\" })"
 const LUA_FULLSCREEN: str = "hl.dsp.window.fullscreen({ mode = \"fullscreen\" })"
 const LOCK_CMD: str = "if command -v omarchy-system-lock >/dev/null; then omarchy-system-lock; else hyprlock; fi"
 
-/// Volume, brightness and media in one shell run, a line each. Too slow for the input loop.
 const STATUS_TIMEOUT_MS: u64 = 3000
+/// Volume, brightness and media in one shell run, a line each. Too slow for the input loop.
 const STATUS_CMD: str = "exec 2>/dev/null; echo \"V $(wpctl get-volume @DEFAULT_AUDIO_SINK@)\"; echo \"B $(brightnessctl -m -c backlight | head -n1)\"; echo \"M $(playerctl metadata --format '{{status}}\t{{title}}\t{{artist}}' | head -n1)\""
 
 @derive(std.Json)

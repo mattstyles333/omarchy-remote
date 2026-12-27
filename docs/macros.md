@@ -1,58 +1,39 @@
 # Custom Macros
 
-Omarchy Remote loads quick-action macros from `~/.config/omarchy-remote/macros.json`.
+Omarchy Remote loads quick actions from `~/.config/omarchy-remote/macros.json`. The file is created with the defaults on first start.
 
 ## Schema
 
 ```json
-[
-  {
-    "id": "open-terminal",
-    "label": "Terminal",
-    "cmd": ["hyprctl", "dispatch", "exec", "kitty"]
-  }
-]
+{
+  "macros": [
+    { "id": "term", "label": "Terminal", "icon": "terminal", "command": "omarchy-launch-terminal" }
+  ]
+}
 ```
 
 | Field | Type | Description |
 |---|---|---|
-| `id` | string | Unique identifier used by the phone when triggering the macro |
-| `label` | string | Display name shown on the phone |
-| `cmd` | string[] | Command and arguments executed directly without a shell |
+| `id` | string | Unique name the phone sends to run the action |
+| `label` | string | Name shown on the phone |
+| `icon` | string | Icon name |
+| `command` | string | Shell command, started inside the Hyprland session |
 
-## Default Omarchy Macros
+Hyprland dispatchers use the Lua form on Omarchy 4:
 
-If no custom file exists, sensible Omarchy defaults are exposed (such as launching a terminal, opening the launcher, or toggling layout/window actions).
+```json
+{ "id": "full", "label": "Fullscreen", "icon": "maximize", "command": "hyprctl dispatch 'hl.dsp.window.fullscreen({ mode = \"fullscreen\" })'" }
+```
+
+Default actions written by 0.2.3 and older did not work on Omarchy 4. They are corrected when the file is loaded; commands you changed are left alone.
 
 ## Security Note
 
-Macros are **allowlisted by `id`**: the phone can only request a macro `id` defined in `~/.config/omarchy-remote/macros.json`. It cannot send arbitrary shell commands over the network.
+Macros are **allowlisted by `id`**: the phone can only run an `id` defined in this file. It cannot send shell commands over the network.
 
-Keep `~/.config/omarchy-remote/` private (`0700`) and avoid placing secrets inside macro arguments.
+Keep `~/.config/omarchy-remote/` private (`0700`) and do not put secrets in commands.
 
-## Examples
-
-```json
-[
-  {
-    "id": "terminal",
-    "label": "Terminal",
-    "cmd": ["hyprctl", "dispatch", "exec", "alacritty"]
-  },
-  {
-    "id": "browser",
-    "label": "Browser",
-    "cmd": ["hyprctl", "dispatch", "exec", "chromium"]
-  },
-  {
-    "id": "fullscreen",
-    "label": "Fullscreen",
-    "cmd": ["hyprctl", "dispatch", "fullscreen", "0"]
-  }
-]
-```
-
-Restart `omarchy-remoted` after editing `macros.json`:
+Restart the daemon after editing the file:
 
 ```bash
 systemctl --user restart omarchy-remoted

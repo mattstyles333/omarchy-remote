@@ -35,7 +35,7 @@ Item {
   readonly property string tunnelState: String(status?.tunnel_state ?? "down")
   readonly property string tunnelUrl: String(status?.tunnel_url ?? "")
   readonly property string lanUrl: String(status?.lan_url ?? "")
-  readonly property bool uinputReady: Boolean(status?.uinput_ready)
+  readonly property bool inputReady: String(status?.input_mode ?? "none") !== "none"
   readonly property var activePair: status?.active_pair ?? null
   readonly property string summary: Model.statusSummary(status)
 

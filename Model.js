@@ -78,7 +78,7 @@ function initialStatus() {
     lan_url: "",
     connected_count: 0,
     paired_count: 0,
-    uinput_ready: false,
+    input_mode: "none",
     active_pair: null
   }
 }
