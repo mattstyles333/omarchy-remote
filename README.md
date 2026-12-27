@@ -1,6 +1,6 @@
 # Omarchy Remote
 
-Control your Omarchy PC from your Android phone over OpenTunnel with QR pairing. Built with a standalone Omarchy 4 shell plugin, a native Linux daemon (`omarchy-remoted`) in Blood `0.0.23`, and a standalone Android APK.
+Control your Omarchy PC from your Android phone over OpenTunnel with QR pairing. Built with a standalone Omarchy 4 shell plugin, a native Linux daemon (`omarchy-remoted`) in Blood `0.0.24`, and a standalone Android APK.
 
 ## Features
 
@@ -56,7 +56,7 @@ No Blood compiler is needed on x86_64 Linux — setup installs the bundled `bin/
 
 ## Building from Source
 
-Daemon (`omarchy-remoted`, requires Blood `0.0.23` and clang):
+Daemon (`omarchy-remoted`, requires Blood `0.0.24` and clang):
 
 ```bash
 cd blood

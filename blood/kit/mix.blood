@@ -79,13 +79,13 @@ priv fn mix_type(a: Type, b: Type, t: f32) -> Type {
 }
 
 @budget(max_heap_allocs: 0)
-priv fn mix_spring(a: ui.motion.Spring, b: ui.motion.Spring, t: f32) -> ui.motion.Spring {
-    ui.motion.Spring { duration: lerp(a.duration, b.duration, t), bounce: lerp(a.bounce, b.bounce, t) }
+priv fn mix_spring(a: motion.Spring, b: motion.Spring, t: f32) -> motion.Spring {
+    motion.Spring { duration: lerp(a.duration, b.duration, t), bounce: lerp(a.bounce, b.bounce, t) }
 }
 
 @budget(max_heap_allocs: 0)
-priv fn mix_token(a: ui.motion.Token, b: ui.motion.Token, t: f32) -> ui.motion.Token {
-    ui.motion.Token { enter: mix_spring(a.enter, b.enter, t), exit: mix_spring(a.exit, b.exit, t) }
+priv fn mix_token(a: motion.Token, b: motion.Token, t: f32) -> motion.Token {
+    motion.Token { enter: mix_spring(a.enter, b.enter, t), exit: mix_spring(a.exit, b.exit, t) }
 }
 
 /// Lightness, then the two colour axes, of Oklab.

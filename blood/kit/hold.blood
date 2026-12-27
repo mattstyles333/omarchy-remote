@@ -8,7 +8,7 @@ pub const SLOP: f32 = 10.0
 priv const AGAIN_NS: u64 = 5000000000
 /// As much of the bar as shows while held: it is full only once the action has fired.
 priv const HELD_MOST: f32 = 0.98
-priv const NOW: ui.motion.Spring = ui.motion.Spring { duration: 0.01, bounce: 0.0 }
+priv const NOW: motion.Spring = motion.Spring { duration: 0.01, bounce: 0.0 }
 /// Taller than any button: a grid gives its cells no more than their own height, and the button clips the rest.
 priv const DEEP: ui.Sizing = ui.Sizing.Fixed { pt: 1000.0 }
 
@@ -18,7 +18,7 @@ priv fn held_share(at: f32) -> f32 {
     let hi: f32 = 1.0
     for _ in 0..16u64 {
         let mid = (lo + hi) * 0.5
-        let x = ui.motion.TAU * mid
+        let x = motion.TAU * mid
         if 1.0 - (1.0 + x) * std.f32.exp(0.0 - x) < at { lo = mid } else { hi = mid }
     }
     lo
@@ -151,14 +151,14 @@ pub fn hold_button<Msg>(mut v: ui.View<Msg>, look: Look, key: str, label: str, i
         let ran: f32 = 0.0
         for lane in 0..2u8 {
             let live = on && hold.lane == lane
-            let run = if live { ui.motion.Spring { duration: 0.8, bounce: 0.0 } } else { NOW }
-            let at = v.spring(if lane == 0u8 { "clock" } else { "clock2" }, if live { 1.0 } else { 0.0 }, ui.motion.Token { enter: run, exit: NOW })
+            let run = if live { motion.Spring { duration: 0.8, bounce: 0.0 } } else { NOW }
+            let at = v.spring(if lane == 0u8 { "clock" } else { "clock2" }, if live { 1.0 } else { 0.0 }, motion.Token { enter: run, exit: NOW })
             if live { ran = std.num.min<f32>(held_share(at), HELD_MOST) }
         }
-        let fall = if on { NOW } else { ui.motion.Spring { duration: 0.22, bounce: 0.0 } }
-        let fell = ui.clamp01(v.spring("full", ran, ui.motion.Token { enter: NOW, exit: fall }))
+        let fall = if on { NOW } else { motion.Spring { duration: 0.22, bounce: 0.0 } }
+        let fell = ui.clamp01(v.spring("full", ran, motion.Token { enter: NOW, exit: fall }))
         // Starts from full on the first draw after the action.
-        let gone = v.spring("gone", if fired { 1.0 } else { 0.0 }, ui.motion.Token { enter: ui.motion.Spring { duration: 0.22, bounce: 0.0 }, exit: NOW })
+        let gone = v.spring("gone", if fired { 1.0 } else { 0.0 }, motion.Token { enter: motion.Spring { duration: 0.22, bounce: 0.0 }, exit: NOW })
         v.springs.pref = pref
         let full = if on { ran } else if fired { std.num.max<f32>(fell, ui.clamp01(1.0 - gone)) } else { fell }
         // A quiet one draws no fill at rest: an empty share of the grid still painted the whole button.

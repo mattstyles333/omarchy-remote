@@ -41,11 +41,11 @@ pub struct Look {
     meta: Type
     number: Type
     // Motion.
-    press: ui.motion.Token
-    r#move: ui.motion.Token
-    sheet: ui.motion.Token
-    enter: ui.motion.Token
-    exit: ui.motion.Token
+    press: motion.Token
+    r#move: motion.Token
+    sheet: motion.Token
+    enter: motion.Token
+    exit: motion.Token
     /// Between one arrival and the next.
     stagger_ms: f32
     // Character: how the material behaves, as amounts a part multiplies by.
@@ -165,10 +165,10 @@ priv fn day_hour(hour: f32) -> f32 {
 priv fn rgb(hex: u32, a: f32 = 1.0) -> ui.Color { ui.Color.from_rgb(hex, a) }
 
 @budget(max_heap_allocs: 0)
-priv fn token(enter_s: f32, enter_bounce: f32, exit_s: f32, exit_bounce: f32) -> ui.motion.Token {
-    ui.motion.Token {
-        enter: ui.motion.Spring { duration: enter_s, bounce: enter_bounce }
-        exit: ui.motion.Spring { duration: exit_s, bounce: exit_bounce }
+priv fn token(enter_s: f32, enter_bounce: f32, exit_s: f32, exit_bounce: f32) -> motion.Token {
+    motion.Token {
+        enter: motion.Spring { duration: enter_s, bounce: enter_bounce }
+        exit: motion.Spring { duration: exit_s, bounce: exit_bounce }
     }
 }
 
