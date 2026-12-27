@@ -82,7 +82,8 @@ pub fn event(
     let wait: u32 = if (app.turning) { ui.android.REQ_WANTS_FRAME } else { 0u32 }
     let back: u32 = if (app.state.settings_open) { ui.android.REQ_BACK } else { 0u32 }
     let handled: u32 = if (app.backed) { ui.android.REQ_HANDLED } else { 0u32 }
-    app.surface.requests(bytes, false) | wait | back | handled
+    let capture: u32 = if (app.state.pad.active) { ui.android.REQ_CAPTURE } else { 0u32 }
+    app.surface.requests(bytes, false) | wait | back | handled | capture
 }
 
 @export("blood_android_snapshot")
@@ -171,6 +172,9 @@ priv fn App.take(mut app: App, handle: u64, ev: ui.engine.HostEvent, data: [u8])
         let y = ev.b.to_f32() / 16.0
         if (app.surface.inner.window.rect_of(pad_surface_id()) is .Some(r)) {
             if (r.contains(x, y)) {
+                if (app.state.pad.active) {
+                    app.state.pad.cancel(mut app.state.out)
+                }
                 app.state.pad.down(x, y, ev.t_ns)
                 app.surface.inner.window.invalidate()
                 return
@@ -182,17 +186,28 @@ priv fn App.take(mut app: App, handle: u64, ev: ui.engine.HostEvent, data: [u8])
         app.state.last_tap_y = ev.b.to_f32() / 16.0
     }
 
-    // A moving finger sends and redraws nothing.
+    // A moving finger sends and redraws nothing (except hiding the first-use hint).
     if (ev.kind == ui.engine.EV_MOVE && app.state.pad.active) {
+        let was_used = app.state.pad.used
         let sens = app.state.prefs.sensitivity.to_f32()
         app.state.pad.moved_to(ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0, ev.t_ns, sens, mut app.state.out)
+        if (!was_used && app.state.pad.used) {
+            app.surface.inner.window.invalidate()
+        }
         return
     }
 
-    if ((ev.kind == ui.engine.EV_UP || ev.kind == ui.engine.EV_BLUR) && app.state.pad.active) {
+    if (ev.kind == ui.engine.EV_UP && app.state.pad.active) {
+        let sens = app.state.prefs.sensitivity.to_f32()
+        app.state.pad.moved_to(ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0, ev.t_ns, sens, mut app.state.out)
         app.state.pad.up(ev.kind, ev.t_ns, app.state.prefs.haptics, mut app.state.out)
         app.surface.inner.window.invalidate()
         return
+    }
+
+    if ((ev.kind == ui.engine.EV_BLUR || ev.kind == ui.engine.EV_SCROLL || ev.kind == ui.engine.EV_RESIZE) && app.state.pad.active) {
+        app.state.pad.cancel(mut app.state.out)
+        app.surface.inner.window.invalidate()
     }
 
     if (ev.kind == ui.engine.EV_TICK) {
@@ -201,6 +216,10 @@ priv fn App.take(mut app: App, handle: u64, ev: ui.engine.HostEvent, data: [u8])
     }
 
     ui.android.route(mut app.surface.inner.window, mut app.state, ev)
+    if (app.state.pad.active && (app.state.tab != .Trackpad || app.state.settings_open || app.state.pairing())) {
+        app.state.pad.cancel(mut app.state.out)
+        app.surface.inner.window.invalidate()
+    }
     if (ev.kind == ui.engine.EV_RESIZE) {
         let size = app.surface.inner.window.vp()
         app.state.width = size.w
@@ -220,8 +239,8 @@ priv fn App.hear(mut app: App, code: i32, data: [u8], now_ns: u64) {
             app.state.settings_open = false
             app.state.tab = .Trackpad
         }
-        if (!app.state.connected()) {
-            app.state.pad.release(mut app.state.out)
+        if (!app.state.connected() || app.state.pairing()) {
+            app.state.pad.cancel(mut app.state.out)
             app.state.pending_ws = 0
             app.state.level_drag = .None
         }
@@ -281,6 +300,19 @@ priv fn App.typed(mut app: App, ev: ui.engine.HostEvent, data: [u8]) {
                 // Never log typed text.
                 app.state.out.send_cmd(remote_proto.RemoteCommand.text(txt))
                 app.state.fields.write("type_bar", "")
+                app.state.out.buzz("tick", app.state.prefs.haptics)
+                app.surface.inner.window.invalidate()
+            }
+        } else if (name == "pair_url") {
+            app.state.want_focus = "pair_code"
+            app.surface.inner.window.invalidate()
+        } else if (name == "pair_code") {
+            let url = app.state.fields.text("pair_url").trim()
+            let code = app.state.fields.text("pair_code").trim()
+            if (url != "" && code != "") {
+                app.state.out.send_raw(bridge_pair_manual_json(url, code))
+                app.state.fields.write("pair_code", "")
+                app.state.out.buzz("click", app.state.prefs.haptics)
                 app.surface.inner.window.invalidate()
             }
         }

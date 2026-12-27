@@ -13,6 +13,7 @@ pub extern service FdSys {
     fn sendmsg(fd: i32, @ptr msg: [u8], flags: i32, @ptr iov: [u8], @ptr data: [u8], @ptr ctl: [u8]) -> i64 fails { std.os.Errno } = "sendmsg"
     fn recvmsg(fd: i32, @ptr mut msg: [u8], flags: i32, @ptr iov: [u8], @ptr mut data: [u8], @ptr mut ctl: [u8]) -> i64 fails { std.os.Errno } = "recvmsg"
     fn memfd_create(name: std.ffi.CStr, flags: u32) -> i32 fails { std.os.Errno } = "memfd_create"
+    fn getuid() -> u32 = "getuid"
 }
 
 /// Address of a buffer for the `msghdr`: `mempcpy` copying nothing returns it.
