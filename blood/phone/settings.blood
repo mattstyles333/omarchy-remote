@@ -56,7 +56,7 @@ priv fn draw_paired(s: RemoteState, mut v: ui.View<Msg>) {
     } else {
         v.grid("acts", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }, [.Fr { n: 1.0 }, .Fr { n: 1.0 }]) { mut v =>
             word_key(mut v, look, "recon", "Reconnect", .Quiet, 52.0, .Reconnect)
-            word_key(mut v, look, "unpair", "Unpair", .Plain, 52.0, .AskUnpair)
+            word_key(mut v, look, "unpair", "Unpair", .Quiet, 52.0, .AskUnpair)
         }
     }
 
