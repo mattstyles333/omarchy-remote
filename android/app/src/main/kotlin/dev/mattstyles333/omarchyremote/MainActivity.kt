@@ -4,9 +4,13 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -47,6 +51,23 @@ class MainActivity : Activity() {
     private var multiLastY = 0f
     private var multiSwipeSent = false
 
+    // Scroll travel under one dp, kept for the next move.
+    private var scrollCarryX = 0f
+    private var scrollCarryY = 0f
+    private var multiCount = 0
+
+    private var network: Network? = null
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(available: Network) {
+            val before = network
+            network = available
+            // Moved between Wi-Fi and mobile data: the old socket is dead but may not know it yet.
+            if (before != null && before != available && prefs.isPaired && !remote.isPairing) {
+                remote.connect()
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setDecorFitsSystemWindows(false)
@@ -67,6 +88,9 @@ class MainActivity : Activity() {
                 }
             },
         )
+
+        getSystemService(ConnectivityManager::class.java)
+            .registerDefaultNetworkCallback(networkCallback, Handler(Looper.getMainLooper()))
 
         val libOk = try {
             System.loadLibrary("remote")
@@ -103,7 +127,13 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onPause() {
+        remote.releaseHeld()
+        super.onPause()
+    }
+
     override fun onDestroy() {
+        getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networkCallback)
         if (Bridge.activity === this) Bridge.activity = null
         remote.shutdown()
         super.onDestroy()
@@ -138,8 +168,12 @@ class MainActivity : Activity() {
                         multiStartY = cy
                         multiLastX = cx
                         multiLastY = cy
+                        multiCount = ev.pointerCount
+                        scrollCarryX = 0f
+                        scrollCarryY = 0f
                         // Cancel BloodView's single-finger drag so it doesn't move the cursor during scroll.
-                        val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
+                        // One pointer only: BloodView takes a two-pointer event for a pinch and would keep a drag held.
+                        val cancel = MotionEvent.obtain(ev.downTime, ev.eventTime, MotionEvent.ACTION_CANCEL, ev.x, ev.y, ev.metaState)
                         view.dispatchTouchEvent(cancel)
                         cancel.recycle()
                     }
@@ -152,6 +186,15 @@ class MainActivity : Activity() {
                 if (multiActive) {
                     val cx = avgX(ev)
                     val cy = avgY(ev)
+                    if (ev.pointerCount != multiCount) {
+                        // A finger came or went: the centre jumped, the fingers did not.
+                        multiCount = ev.pointerCount
+                        multiStartX += cx - multiLastX
+                        multiStartY += cy - multiLastY
+                        multiLastX = cx
+                        multiLastY = cy
+                        return true
+                    }
                     val dx = cx - multiLastX
                     val dy = cy - multiLastY
                     val totalDx = cx - multiStartX
@@ -179,8 +222,12 @@ class MainActivity : Activity() {
                             buzz("ws")
                         }
                     } else if (ev.pointerCount >= 2) {
-                        val sdx = (dx / density).toInt()
-                        val sdy = (dy / density).toInt()
+                        scrollCarryX += dx / density
+                        scrollCarryY += dy / density
+                        val sdx = scrollCarryX.toInt()
+                        val sdy = scrollCarryY.toInt()
+                        scrollCarryX -= sdx
+                        scrollCarryY -= sdy
                         if (sdx != 0 || sdy != 0) {
                             postJson(
                                 Bridge.SLICE_MULTI,
@@ -209,7 +256,6 @@ class MainActivity : Activity() {
                                 put("dir", 0)
                             }.toString(),
                         )
-                        buzz("click")
                     }
                     multiActive = false
                     multiMaxPointers = 0

@@ -221,13 +221,6 @@ echo "  Enable: omarchy plugin enable mattstyles333.remote"
 echo "  Update: omarchy plugin update mattstyles333.remote"
 
 echo ""
-echo "==> Optional: non-root /dev/uinput access for smooth mouse/keyboard"
-echo "  Run once as root if /dev/uinput is not writable by your user:"
-echo "    echo 'KERNEL==\"uinput\", GROUP=\"input\", MODE=\"0660\", OPTIONS+=\"static_node=uinput\"' | sudo tee /etc/udev/rules.d/99-omarchy-uinput.rules"
-echo "    sudo udevadm control --reload-rules && sudo udevadm trigger /dev/uinput"
-echo "    sudo usermod -aG input \"\$USER\"  # log out and back in"
-
-echo ""
 echo "==> Keybinding fragment (${REPO_DIR}/bindings.lua.fragment):"
 cat "${REPO_DIR}/bindings.lua.fragment"
 

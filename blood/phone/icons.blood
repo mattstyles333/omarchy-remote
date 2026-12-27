@@ -1,0 +1,174 @@
+/// Drawn icons and the few controls that carry them. Strokes on a 24 point box, in the look's own ink.
+namespace remote_ui
+
+@derive(Copy, Eq)
+pub enum Icon { Pad, Keys, Media, Windows, Gear, Back, Play, Pause, Prev, Next, Up, Down, Left, Right }
+
+priv fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x, y) }
+
+priv fn at(x: f32, y: f32, k: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x * k, y * k) }
+
+priv fn frame(mut c: ui.canvas.Ctx, x0: f32, y0: f32, x1: f32, y1: f32, s: ui.canvas.StrokeStyle) {
+    c.line(pt(x0, y0), pt(x1, y0), s)
+    c.line(pt(x1, y0), pt(x1, y1), s)
+    c.line(pt(x1, y1), pt(x0, y1), s)
+    c.line(pt(x0, y1), pt(x0, y0), s)
+}
+
+priv fn paint(mut c: ui.canvas.Ctx, icon: Icon, ink: ui.Color, k: f32) {
+    let s = ui.canvas.StrokeStyle { width: 1.8 * k, ink }
+    match icon {
+        .Pad => {
+            frame(mut c, 3.0 * k, 4.0 * k, 21.0 * k, 20.0 * k, s)
+            c.line(at(3.0, 15.0, k), at(21.0, 15.0, k), s)
+            c.line(at(12.0, 15.0, k), at(12.0, 20.0, k), s)
+        }
+        .Keys => {
+            frame(mut c, 2.0 * k, 6.0 * k, 22.0 * k, 18.0 * k, s)
+            for i in 0..4u64 {
+                let x = 6.0 + 4.0 * i.to_f32()
+                c.line(at(x - 0.4, 10.0, k), at(x + 0.4, 10.0, k), s)
+            }
+            c.line(at(8.0, 14.0, k), at(16.0, 14.0, k), s)
+        }
+        .Media => {
+            c.line(at(9.0, 17.0, k), at(9.0, 6.0, k), s)
+            c.line(at(9.0, 6.0, k), at(19.0, 4.0, k), s)
+            c.line(at(19.0, 4.0, k), at(19.0, 15.0, k), s)
+            c.arc(at(7.0, 17.0, k), 2.0 * k, 0.0, 6.2832, s)
+            c.arc(at(17.0, 15.0, k), 2.0 * k, 0.0, 6.2832, s)
+        }
+        .Windows => {
+            frame(mut c, 3.0 * k, 4.0 * k, 11.0 * k, 20.0 * k, s)
+            frame(mut c, 14.0 * k, 4.0 * k, 21.0 * k, 10.0 * k, s)
+            frame(mut c, 14.0 * k, 13.0 * k, 21.0 * k, 20.0 * k, s)
+        }
+        .Gear => {
+            // Two sliders: clearer than a cog at this size.
+            c.line(at(3.0, 8.0, k), at(21.0, 8.0, k), s)
+            c.line(at(3.0, 16.0, k), at(21.0, 16.0, k), s)
+            c.line(at(15.0, 5.0, k), at(15.0, 11.0, k), s)
+            c.line(at(8.0, 13.0, k), at(8.0, 19.0, k), s)
+        }
+        .Back => {
+            c.line(at(20.0, 12.0, k), at(5.0, 12.0, k), s)
+            c.line(at(5.0, 12.0, k), at(11.0, 6.0, k), s)
+            c.line(at(5.0, 12.0, k), at(11.0, 18.0, k), s)
+        }
+        .Play => c.tri_solid(at(8.0, 5.0, k), at(19.0, 12.0, k), at(8.0, 19.0, k), ink, 0u32)
+        .Pause => {
+            let w = ui.canvas.StrokeStyle { width: 4.0 * k, ink }
+            c.line(at(8.5, 5.0, k), at(8.5, 19.0, k), w)
+            c.line(at(15.5, 5.0, k), at(15.5, 19.0, k), w)
+        }
+        .Prev => {
+            c.tri_solid(at(19.0, 6.0, k), at(9.0, 12.0, k), at(19.0, 18.0, k), ink, 0u32)
+            c.line(at(6.0, 6.0, k), at(6.0, 18.0, k), ui.canvas.StrokeStyle { width: 2.4 * k, ink })
+        }
+        .Next => {
+            c.tri_solid(at(5.0, 6.0, k), at(15.0, 12.0, k), at(5.0, 18.0, k), ink, 0u32)
+            c.line(at(18.0, 6.0, k), at(18.0, 18.0, k), ui.canvas.StrokeStyle { width: 2.4 * k, ink })
+        }
+        .Up => {
+            c.line(at(6.0, 15.0, k), at(12.0, 9.0, k), s)
+            c.line(at(12.0, 9.0, k), at(18.0, 15.0, k), s)
+        }
+        .Down => {
+            c.line(at(6.0, 9.0, k), at(12.0, 15.0, k), s)
+            c.line(at(12.0, 15.0, k), at(18.0, 9.0, k), s)
+        }
+        .Left => {
+            c.line(at(15.0, 6.0, k), at(9.0, 12.0, k), s)
+            c.line(at(9.0, 12.0, k), at(15.0, 18.0, k), s)
+        }
+        .Right => {
+            c.line(at(9.0, 6.0, k), at(15.0, 12.0, k), s)
+            c.line(at(15.0, 12.0, k), at(9.0, 18.0, k), s)
+        }
+    }
+}
+
+pub fn icon<Msg>(mut v: ui.View<Msg>, key: str, which: Icon, ink: ui.Color, size: f32 = 24.0) {
+    v.canvas(key, ui.Size { w: size, h: size }) { mut c, _ => paint(mut c, which, ink, size / 24.0) }
+    v.decorative()
+}
+
+/// What a key looks like.
+@derive(Copy, Eq)
+pub enum Cap { Quiet, Lit, Filled, Plain }
+
+priv fn cap_style<Msg>(mut v: ui.View<Msg>, look: kit.Look, cap: Cap) -> ui.StyleId {
+    let none = ui.Color.clear()
+    let bg = match cap {
+        .Quiet => look.ink.with_alpha(0.018)
+        .Lit => look.ink
+        .Filled => look.accent
+        .Plain => none
+    }
+    let down = match cap {
+        .Quiet => look.ink.with_alpha(0.12)
+        .Lit => look.ink.with_alpha(0.75)
+        .Filled => ui.Color.mix_srgb(look.accent, look.ink, 0.25)
+        .Plain => look.ink.with_alpha(0.07)
+    }
+    let edge = if (cap == .Quiet) { look.ink.with_alpha(0.045) } else { none }
+    v.style(ui.Style {
+        bg: .Some(bg), hover_bg: .Some(bg), pressed_bg: .Some(down)
+        color: .Some(none), hover_color: .Some(none), pressed_color: .Some(none)
+        border_w: 1.0, border: .Some(edge), hover_border: .Some(edge), pressed_border: .Some(edge)
+        radius: look.corner_control
+        font: ui.Font.sized(1.0, look.body.face)
+    })
+}
+
+/// The pressable bottom of a key whose art the caller draws over it.
+pub fn icon_key_base(mut v: ui.View<Msg>, look: kit.Look, said: str, cap: Cap, move msg: Msg) {
+    let st = cap_style(mut v, look, cap)
+    v.button_box("hit", said, .Fill, .Fill, st, move msg)
+}
+
+pub fn cap_ink(look: kit.Look, cap: Cap) -> ui.Color {
+    if (cap == .Lit || cap == .Filled) { look.ground } else { look.ink }
+}
+
+/// A key with a drawn icon. `said` is what a screen reader hears.
+pub fn icon_key(mut v: ui.View<Msg>, look: kit.Look, key: str, which: Icon, said: str, cap: Cap, h: f32, move msg: Msg, size: f32 = 24.0) {
+    v.stack(key, ui.Box { w: .Fill, h: .Fixed { pt: h } }) { mut v =>
+        let st = cap_style(mut v, look, cap)
+        v.button_box("hit", said, .Fill, .Fill, st, move msg)
+        v.col("art", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            icon(mut v, "icon", which, cap_ink(look, cap), size)
+            v.decorative()
+        }
+        v.decorative()
+    }
+}
+
+/// A key with words. `said` defaults to the words.
+pub fn word_key(mut v: ui.View<Msg>, look: kit.Look, key: str, words: str, cap: Cap, h: f32, move msg: Msg, said: str = "") {
+    v.stack(key, ui.Box { w: .Fill, h: .Hug, min_h: h }) { mut v =>
+        let st = cap_style(mut v, look, cap)
+        v.button_box("hit", if (said == "") { words } else { said }, .Fill, .Fill, st, move msg)
+        v.row("art", ui.Box { w: .Fill, h: .Hug, min_h: h, align: .Center, pad: ui.Insets.xy(4.0, 6.0) }) { mut v =>
+            let ink = v.style(ui.Style { color: .Some(cap_ink(look, cap)), font: look.font(.Body, .Center) })
+            v.text_box("words", words, .Fill, .Hug, ink)
+            v.decorative()
+        }
+        v.decorative()
+    }
+}
+
+/// One line of words that ends in an ellipsis rather than wrapping.
+pub fn one_line(mut v: ui.View<Msg>, look: kit.Look, key: str, role: kit.Role, words: str, ink: ui.Color, align: ui.TextAlign = .Left) {
+    let st = v.style(ui.Style { color: .Some(ink), font: look.font(role, align) })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: look.pt(look.type_of(role).size) * 1.5 }, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.text_box("words", words, .Fill, .Fixed { pt: look.pt(look.type_of(role).size) * 1.5 }, st)
+    }
+}
+
+/// `n` equal columns.
+pub fn cols(n: u64) -> Vec<ui.GridTrack> {
+    let t: Vec<ui.GridTrack> = []
+    for _ in 0..n { t.push(.Fr { n: 1.0 }) }
+    t
+}

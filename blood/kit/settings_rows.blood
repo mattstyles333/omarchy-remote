@@ -2,8 +2,8 @@
 /// message.
 namespace kit
 
-/// `state` is what is so now, in words ("" says "On" or "Off"). `disabled` can't be pressed. `waiting` asks for you: it
-/// can be pressed, and its state takes the accent.
+/// `state` is what is so now, in words ("" says nothing: a switch already shows and speaks on or off).
+/// `disabled` can't be pressed. `waiting` asks for you: it can be pressed, and its state takes the accent.
 pub struct Setting {
     pub label: str
     pub help: str = ""
@@ -14,18 +14,17 @@ pub struct Setting {
 
 /// A switch drawn from what the slice says. `set` gets the value wanted, which is the other one.
 pub fn switch_row<Msg>(mut v: ui.View<Msg>, look: Look, key: str, s: Setting, on: bool, set: |bool| -> Msg from {}) {
-    let state = if s.state != "" { s.state.clone() } else if on { "On" } else { "Off" }
     let id = hit_id(v, key)
     v.stack(key, ui.Box { min_h: TOUCH + 8.0 }) { mut v =>
         let press = held(mut v, look, id)
         let at = v.spring("on", if on { 1.0 } else { 0.0 }, look.r#move)
         if !s.disabled {
-            press_target(mut v, look, spoken(s.label, s.help, state), press, look.corner_control, set(!on))
+            press_target(mut v, look, spoken(s.label, s.help, s.state), press, look.corner_control, set(!on))
             v.describe_switch(on)
         }
         v.row("body", ui.Box { min_h: TOUCH + 8.0, gap: look.gap, align: .Center, pad: pads(0.0, 8.0) }) { mut v =>
             if !s.disabled { v.decorative() }
-            words(mut v, look, s, state)
+            words(mut v, look, s, s.state)
             v.stack("switch", ui.Box { w: .Hug, h: .Hug, style: v.style(ui.Style { opacity: if s.disabled { 0.4 } else { 1.0 } }) }) { mut v => track(mut v, look, at, press) }
         }
     }

@@ -1,0 +1,625 @@
+namespace remote_daemon
+
+// Mouse and keyboard on the PC, as a small Wayland client. It uses the virtual
+// pointer and virtual keyboard protocols every Hyprland offers, so no root
+// setup is needed.
+
+/// libc calls the standard library does not wrap. Sending or receiving a file
+/// descriptor needs a `msghdr` that points at other buffers. Those buffers are
+/// passed again as extra arguments, which C ignores, so that Blood keeps them
+/// alive and knows `recvmsg` writes to them.
+pub extern service FdSys {
+    fn mempcpy(@ptr dst: [u8], @ptr src: [u8], n: u64) -> u64 = "mempcpy"
+    fn sendmsg(fd: i32, @ptr msg: [u8], flags: i32, @ptr iov: [u8], @ptr data: [u8], @ptr ctl: [u8]) -> i64 fails { std.os.Errno } = "sendmsg"
+    fn recvmsg(fd: i32, @ptr mut msg: [u8], flags: i32, @ptr iov: [u8], @ptr mut data: [u8], @ptr mut ctl: [u8]) -> i64 fails { std.os.Errno } = "recvmsg"
+    fn memfd_create(name: std.ffi.CStr, flags: u32) -> i32 fails { std.os.Errno } = "memfd_create"
+}
+
+/// Address of a buffer for the `msghdr`: `mempcpy` copying nothing returns it.
+priv fn addr_of(s: [u8]) -> u64 needs { FdSys } {
+    FdSys.mempcpy(s, s, 0)
+}
+
+const MSG_NOSIGNAL: i32 = 0x4000
+const MSG_CMSG_CLOEXEC: i32 = 0x40000000
+const SOL_SOCKET: i32 = 1
+const SCM_RIGHTS: i32 = 1
+const MSG_CONTROLLEN_AT: u64 = 40
+const CMSG_HEADER: u64 = 16
+const MAX_FDS: u64 = 8
+
+// Object ids, allocated in this fixed order when connecting.
+const WL_DISPLAY: u32 = 1
+const WL_REGISTRY: u32 = 2
+const WL_SYNC_GLOBALS: u32 = 3
+const WL_SEAT: u32 = 4
+const WL_PTR_MGR: u32 = 5
+const WL_PTR: u32 = 6
+const WL_SYNC_SEAT: u32 = 7
+
+const PTR_MOTION: u32 = 0
+const PTR_BUTTON: u32 = 2
+const PTR_AXIS: u32 = 3
+const PTR_FRAME: u32 = 4
+const PTR_AXIS_SOURCE: u32 = 5
+const KBD_KEYMAP: u32 = 0
+const KBD_KEY: u32 = 1
+const KBD_MODIFIERS: u32 = 2
+
+const AXIS_VERTICAL: u32 = 0
+const AXIS_HORIZONTAL: u32 = 1
+const AXIS_SOURCE_CONTINUOUS: u32 = 2
+const SEAT_CAP_KEYBOARD: u32 = 2
+const KEYMAP_XKB_V1: u32 = 1
+
+const REPLY_TIMEOUT_MS: u64 = 3000
+const RETRY_MS: u64 = 1000
+
+/// Used only when the PC has no keyboard to copy a layout from.
+const FALLBACK_KEYMAP: str = "xkb_keymap { xkb_keycodes { include \"evdev+aliases(qwerty)\" }; xkb_types { include \"complete\" }; xkb_compat { include \"complete\" }; xkb_symbols { include \"pc+us+inet(evdev)\" }; };"
+
+/// The compositor hung up, refused a request, or does not offer what we need.
+@derive(Copy)
+priv struct Lost {}
+
+pub struct WaylandInput {
+    /// The connection, while there is one. At most one.
+    link: Vec<Link>
+    last_try: Option<u64>
+    /// Mouse buttons held down, one bit each from BTN_LEFT.
+    held: u32
+}
+
+priv struct Link {
+    fd: std.os.Fd
+    rx: std.bytes.Bytes
+    /// Descriptors received but not yet claimed by an event.
+    fds: Vec<i32>
+    seat: u32
+    seat_version: u32
+    ptr_mgr: u32
+    kbd_mgr: u32
+    seat_caps: u32
+    next_id: u32
+    /// The wl_callback we are waiting for, or 0.
+    waiting: u32
+    wl_kbd: u32
+    /// The virtual keyboard, or 0 when it could not be set up.
+    vkbd: u32
+    /// A second virtual keyboard for typing text, or 0.
+    text_kbd: u32
+    /// Descriptor and size of the keymap to use.
+    keymap: Option<(i32, u32)>
+    mods: u32
+    refused: bool
+}
+
+pub fn WaylandInput.new() -> WaylandInput {
+    WaylandInput { link: [], last_try: .None, held: 0 }
+}
+
+// ---- Wire -----------------------------------------------------------------
+
+/// A 64-bit `msghdr` for one data buffer and one control buffer.
+priv fn msghdr(iov: u64, ctl: u64, ctl_len: u64) -> std.bytes.Bytes {
+    let m = std.bytes.Bytes.with_capacity(56)
+    for v in [0u64, 0, iov, 1, ctl, ctl_len, 0] {
+        m.push_u64_le(v)
+    }
+    m
+}
+
+priv fn iovec(addr: u64, len: u64) -> std.bytes.Bytes {
+    let v = std.bytes.Bytes.with_capacity(16)
+    v.push_u64_le(addr)
+    v.push_u64_le(len)
+    v
+}
+
+priv fn zeroed(n: u64) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.with_capacity(n)
+    for _ in 0..n { b.push_byte(0) }
+    b
+}
+
+priv fn push_msg(mut data: std.bytes.Bytes, obj: u32, op: u32, args: [u8]) {
+    data.push_u32_le(obj)
+    data.push_u32_le(((args.len() + 8).to_u32() << 16) | op)
+    data.push_bytes(args)
+}
+
+/// Write one or more requests in a single call, so the compositor reads them together.
+priv fn Link.write(k: Link, data: std.bytes.Bytes, pass_fd: Option<i32>) needs { FdSys } fails { Lost } {
+    let ctl = std.bytes.Bytes.new()
+    if pass_fd is .Some(fd) {
+        ctl.push_u64_le(CMSG_HEADER + 4)
+        ctl.push_u32_le(SOL_SOCKET.to_u32())
+        ctl.push_u32_le(SCM_RIGHTS.to_u32())
+        ctl.push_u32_le(fd.to_u32())
+        ctl.push_u32_le(0)
+    }
+    let iov = iovec(addr_of(data.view_of()), data.len())
+    let ctl_addr = if ctl.is_empty() { 0 } else { addr_of(ctl.view_of()) }
+    let msg = msghdr(addr_of(iov.view_of()), ctl_addr, ctl.len())
+    loop {
+        let n = FdSys.sendmsg(k.fd.borrow().raw_fd(), msg.view_of(), MSG_NOSIGNAL, iov.view_of(), data.view_of(), ctl.view_of()) catch {
+            std.os.Errno { code } => {
+                if code == std.os.EINTR { continue }
+                fail Lost {}
+            },
+        }
+        // Writes are small, so a short write means the compositor stopped reading.
+        if n.to_u64() != data.len() { fail Lost {} }
+        return
+    }
+}
+
+priv fn words(args: [u32]) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.with_capacity(args.len() * 4)
+    for a in args { b.push_u32_le(a) }
+    b
+}
+
+priv fn Link.send_msg(k: Link, obj: u32, op: u32, args: [u8], pass_fd: Option<i32>) needs { FdSys } fails { Lost } {
+    let data = std.bytes.Bytes.new()
+    push_msg(mut data, obj, op, args)
+    k.write(data, pass_fd)?
+}
+
+priv fn Link.send(k: Link, obj: u32, op: u32, args: [u32]) needs { FdSys } fails { Lost } {
+    k.send_msg(obj, op, words(args).view_of(), .None)?
+}
+
+priv fn Link.bind(k: Link, name: u32, iface: str, version: u32, id: u32) needs { FdSys } fails { Lost } {
+    let b = std.bytes.Bytes.new()
+    b.push_u32_le(name)
+    b.push_u32_le(iface.len().to_u32() + 1)
+    b.push_str(iface)
+    b.push_byte(0)
+    while b.len() % 4 != 0 { b.push_byte(0) }
+    b.push_u32_le(version)
+    b.push_u32_le(id)
+    k.send_msg(WL_REGISTRY, 0, b.view_of(), .None)?
+}
+
+priv fn Link.alloc_id(mut k: Link) -> u32 {
+    let id = k.next_id
+    k.next_id += 1
+    id
+}
+
+priv fn u32_at(a: [u8], at: u64) -> u32 {
+    if at + 4 > a.len() { 0 } else { std.bytes.load_u32_le(a, at) }
+}
+
+priv fn close_raw(fd: i32) needs { std.os.Libc } {
+    std.os.close_quiet(move std.os.from_raw(fd))
+}
+
+priv fn Link.on_event(mut k: Link, obj: u32, op: u32, a: [u8]) needs { std.os.Libc, std.sys.Stdio } {
+    let first = u32_at(a, 0)
+    if obj == WL_DISPLAY && op == 0 {
+        std.sys.Stdio.eprintln("omarchy-remoted: wayland error on object $first code ${u32_at(a, 4)}")
+        k.refused = true
+    } else if obj == WL_REGISTRY && op == 0 {
+        // global: name, interface (length with NUL, bytes, padding), version
+        let len = u32_at(a, 4).to_u64()
+        let end = 8 + (len + 3) / 4 * 4
+        if len == 0 || end + 4 > a.len() { return }
+        let iface = a[8..(8 + len - 1)]
+        if iface == std.bytes.of_str("wl_seat").view_of() && k.seat == 0 {
+            k.seat = first
+            k.seat_version = std.num.min(u32_at(a, end), 5)
+        } else if iface == std.bytes.of_str("zwlr_virtual_pointer_manager_v1").view_of() {
+            k.ptr_mgr = first
+        } else if iface == std.bytes.of_str("zwp_virtual_keyboard_manager_v1").view_of() {
+            k.kbd_mgr = first
+        }
+    } else if obj == WL_SEAT && op == 0 {
+        k.seat_caps = first
+    } else if k.wl_kbd != 0 && obj == k.wl_kbd && op == 0 {
+        // keymap: format, descriptor, size
+        let fd = k.fds.remove(0) catch { std.NotFound { .. } => return }
+        if k.keymap is .None && first == KEYMAP_XKB_V1 {
+            k.keymap = .Some((fd, u32_at(a, 4)))
+        } else {
+            close_raw(fd)
+        }
+    } else if k.waiting != 0 && obj == k.waiting {
+        k.waiting = 0
+    }
+}
+
+/// Read one chunk, with any descriptors that came along.
+priv fn Link.receive(mut k: Link) needs { std.os.Libc, FdSys } fails { Lost } {
+    let data = zeroed(8192)
+    let ctl = zeroed(CMSG_HEADER + MAX_FDS * 4)
+    let iov = iovec(addr_of(data.view_of()), data.len())
+    let msg = msghdr(addr_of(iov.view_of()), addr_of(ctl.view_of()), ctl.len())
+    let (data_cap, ctl_cap, msg_cap) = (data.len(), ctl.len(), msg.len())
+    let n = FdSys.recvmsg(k.fd.borrow().raw_fd(), mut msg.slice_mut(0, msg_cap), MSG_CMSG_CLOEXEC, iov.view_of(), mut data.slice_mut(0, data_cap), mut ctl.slice_mut(0, ctl_cap)) catch {
+        std.os.Errno { code } => {
+            if code == std.os.EINTR || code == std.os.EAGAIN { return }
+            fail Lost {}
+        },
+    }
+    if n <= 0 { fail Lost {} }
+    k.rx.push_bytes(data.view_of()[0..n.to_u64()])
+
+    let got = std.bytes.load_u64_le(msg.view_of(), MSG_CONTROLLEN_AT)
+    if got > CMSG_HEADER && got <= ctl_cap && u32_at(ctl.view_of(), 12) == SCM_RIGHTS.to_u32() {
+        let at = CMSG_HEADER
+        while at + 4 <= std.num.min(got, std.bytes.load_u64_le(ctl.view_of(), 0)) {
+            k.fds.push(u32_at(ctl.view_of(), at).to_i32())
+            at += 4
+        }
+    }
+}
+
+priv fn Link.readable(k: Link, timeout_ms: i32) -> bool needs { std.os.Libc } {
+    let batch = std.os.poll_batch_fd(k.fd.borrow(), std.os.POLLIN)
+    let n = std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), timeout_ms) catch {
+        std.os.Errno { .. } => 0,
+    }
+    n > 0
+}
+
+/// Handle whatever the compositor has sent, waiting up to `timeout_ms` for it.
+priv fn Link.drain(mut k: Link, timeout_ms: i32) needs { std.os.Libc, std.sys.Stdio, FdSys } fails { Lost } {
+    let wait = timeout_ms
+    while k.readable(wait) {
+        wait = 0
+        k.receive()?
+        loop {
+            if k.rx.len() < 8 { break }
+            let size = (u32_at(k.rx.view_of(), 4) >> 16).to_u64()
+            if size < 8 { fail Lost {} }
+            if k.rx.len() < size { break }
+            let event = k.rx.view_of()[0..size].to_vec()
+            k.rx.consume(size)
+            let head = event.view_of()
+            k.on_event(u32_at(head, 0), u32_at(head, 4) & 0xffff, head[8..size])
+            if k.refused { fail Lost {} }
+        }
+    }
+}
+
+/// Ask the compositor to say when it has handled everything sent so far.
+priv fn Link.ask_done(mut k: Link, id: u32) needs { FdSys } fails { Lost } {
+    k.send(WL_DISPLAY, 0, [id])?
+    k.waiting = id
+}
+
+/// Handle events until the last `ask_done` is answered.
+priv fn Link.wait_done(mut k: Link) needs { std.os.Libc, std.sys.Stdio, std.sys.Clock, FdSys } fails { Lost } {
+    let start = now_ms()
+    while k.waiting != 0 {
+        if now_ms() - start > REPLY_TIMEOUT_MS { fail Lost {} }
+        k.drain(100)?
+    }
+}
+
+priv fn Link.roundtrip(mut k: Link, id: u32) needs { std.os.Libc, std.sys.Stdio, std.sys.Clock, FdSys } fails { Lost } {
+    k.ask_done(id)?
+    k.wait_done()?
+}
+
+// ---- Setup ----------------------------------------------------------------
+
+/// Put a keymap in memory the compositor can map: its descriptor and size.
+priv fn keymap_fd(text: str) -> Option<(i32, u32)> needs { std.os.Libc, FdSys } {
+    let raw = FdSys.memfd_create(c"omarchy-remote-keymap", 1) catch {
+        std.os.Errno { .. } => return .None,
+    }
+    let fd = std.os.from_raw(raw)
+    let data = std.bytes.of_str(text)
+    data.push_byte(0)
+    std.os.write_all(fd, data.view_of()) catch {
+        std.os.Errno { .. } => {
+            std.os.close_quiet(move fd)
+            return .None
+        },
+    }
+    .Some((std.os.into_raw(move fd), data.len().to_u32()))
+}
+
+priv fn Link.send_keymap(k: Link, kbd: u32, fd: i32, size: u32) needs { FdSys } fails { Lost } {
+    k.send_msg(kbd, KBD_KEYMAP, words([KEYMAP_XKB_V1, size]).view_of(), .Some(fd))?
+}
+
+priv fn Link.setup_pointer(mut k: Link) needs { std.os.Libc, std.sys.Stdio, std.sys.Clock, FdSys } fails { Lost } {
+    k.send(WL_DISPLAY, 1, [WL_REGISTRY])?
+    k.roundtrip(WL_SYNC_GLOBALS)?
+    if k.seat == 0 || k.ptr_mgr == 0 { fail Lost {} }
+    k.bind(k.seat, "wl_seat", k.seat_version, WL_SEAT)?
+    k.bind(k.ptr_mgr, "zwlr_virtual_pointer_manager_v1", 1, WL_PTR_MGR)?
+    k.send(WL_PTR_MGR, 0, [WL_SEAT, WL_PTR])?
+    k.roundtrip(WL_SYNC_SEAT)?
+}
+
+priv fn Link.setup_keyboard(mut k: Link) needs { std.os.Libc, std.sys.Stdio, std.sys.Clock, FdSys } fails { Lost } {
+    if k.kbd_mgr == 0 { return }
+    if (k.seat_caps & SEAT_CAP_KEYBOARD) != 0 {
+        // Borrow the PC's own layout, so keys and shortcuts mean what they mean there.
+        k.wl_kbd = k.alloc_id()
+        k.send(WL_SEAT, 1, [k.wl_kbd])?
+        k.roundtrip(k.alloc_id())?
+        if k.seat_version >= 3 { k.send(k.wl_kbd, 0, [])? }
+    }
+    if k.keymap is .None {
+        k.keymap = keymap_fd(FALLBACK_KEYMAP)
+    }
+    let .Some((fd, size)) = k.keymap else { return }
+    let mgr = k.alloc_id()
+    let vkbd = k.alloc_id()
+    k.bind(k.kbd_mgr, "zwp_virtual_keyboard_manager_v1", 1, mgr)?
+    k.send(mgr, 0, [WL_SEAT, vkbd])?
+    k.send_keymap(vkbd, fd, size)?
+    let text_kbd = k.alloc_id()
+    k.send(mgr, 0, [WL_SEAT, text_kbd])?
+    k.roundtrip(k.alloc_id())?
+    k.vkbd = vkbd
+    k.text_kbd = text_kbd
+}
+
+priv fn Link.close(move k: Link) needs { std.os.Libc } {
+    let Link { fd, fds, keymap, .. } = k
+    std.os.close_quiet(move fd)
+    for raw in fds { close_raw(raw) }
+    if keymap is .Some((raw, _)) { close_raw(raw) }
+}
+
+priv fn open_link(path: str) -> Option<Link> needs { std.os.Libc, std.sys.Stdio, std.sys.Clock, FdSys } {
+    // Non-blocking: a stuck compositor must not freeze the daemon.
+    let fd = std.os.unix_connect_nonblocking(path) catch {
+        std.os.Errno { .. } => return .None,
+    }
+    let k = Link {
+        fd: move fd
+        rx: std.bytes.Bytes.new()
+        fds: []
+        seat: 0
+        seat_version: 0
+        ptr_mgr: 0
+        kbd_mgr: 0
+        seat_caps: 0
+        next_id: WL_SYNC_SEAT + 1
+        waiting: 0
+        wl_kbd: 0
+        vkbd: 0
+        text_kbd: 0
+        keymap: .None
+        mods: 0
+        refused: false
+    }
+    let ok = try {
+        k.setup_pointer()?
+        k.setup_keyboard()?
+        true
+    } catch {
+        Lost {} => false,
+    }
+    if !ok {
+        (move k).close()
+        return .None
+    }
+    .Some(move k)
+}
+
+// ---- Input ----------------------------------------------------------------
+
+/// Take the working connection, opening one if needed (at most once a second
+/// while that fails). Whoever takes it puts it back unless it broke.
+priv fn WaylandInput.take_link(mut w: WaylandInput, mut hypr: Hypr) -> Option<Link> needs { Pc } {
+    if (try w.link.pop()) is .Ok(k) {
+        let ok = try { k.drain(0)?; true } catch { Lost {} => false }
+        if ok { return .Some(move k) }
+        (move k).close()
+    }
+    if w.last_try is .Some(t) {
+        if now_ms() - t < RETRY_MS { return .None }
+    }
+    let k = if hypr.wayland_socket() is .Some(path) { open_link(path) } else { .None }
+    // Counted from the end of the attempt: a stuck compositor makes the attempt itself slow.
+    w.last_try = if k is .None { .Some(now_ms()) } else { .None }
+    k
+}
+
+priv fn WaylandInput.put_back(mut w: WaylandInput, move k: Link, ok: bool) -> bool needs { Pc } {
+    if ok { w.link.push(move k) } else { (move k).close() }
+    ok
+}
+
+/// Whether the cursor can be moved right now.
+pub fn WaylandInput.ready(mut w: WaylandInput, mut hypr: Hypr) -> bool needs { Pc } {
+    let .Some(k) = w.take_link(mut hypr) else { return false }
+    w.put_back(move k, true)
+}
+
+/// Send a group of pointer requests ending in a frame.
+priv fn WaylandInput.pointer(mut w: WaylandInput, mut hypr: Hypr, reqs: Vec<(u32, Vec<u32>)>) -> bool needs { Pc } {
+    let .Some(k) = w.take_link(mut hypr) else { return false }
+    let ok = try {
+        let data = std.bytes.Bytes.new()
+        for (op, args) in reqs { push_msg(mut data, WL_PTR, op, words(args.view_of()).view_of()) }
+        push_msg(mut data, WL_PTR, PTR_FRAME, [])
+        k.write(data, .None)?
+        true
+    } catch {
+        Lost {} => false,
+    }
+    w.put_back(move k, ok)
+}
+
+/// Wayland's 24.8 fixed point.
+priv fn fixed(v: i32) -> u32 {
+    (std.num.clamp(v, -8_000_000, 8_000_000) * 256).cast_unsigned()
+}
+
+priv fn stamp() -> u32 needs { std.sys.Clock } {
+    (now_ms() & 0xffff_ffff).to_u32()
+}
+
+pub fn WaylandInput.move_by(mut w: WaylandInput, mut hypr: Hypr, dx: i32, dy: i32) -> bool needs { Pc } {
+    w.pointer(mut hypr, [(PTR_MOTION, [stamp(), fixed(dx), fixed(dy)])])
+}
+
+/// `dx`, `dy`: finger travel in dp. Positive `dy` moves the page on.
+pub fn WaylandInput.scroll(mut w: WaylandInput, mut hypr: Hypr, dx: i32, dy: i32) -> bool needs { Pc } {
+    let reqs: Vec<(u32, Vec<u32>)> = [(PTR_AXIS_SOURCE, [AXIS_SOURCE_CONTINUOUS])]
+    if dy != 0 { reqs.push((PTR_AXIS, [stamp(), AXIS_VERTICAL, fixed(dy)])) }
+    if dx != 0 { reqs.push((PTR_AXIS, [stamp(), AXIS_HORIZONTAL, fixed(dx)])) }
+    w.pointer(mut hypr, reqs)
+}
+
+pub fn WaylandInput.button(mut w: WaylandInput, mut hypr: Hypr, btn: u32, down: bool) -> bool needs { Pc } {
+    let bit = 1u32 << (btn - BTN_LEFT)
+    w.held = if down { w.held | bit } else { w.held & ~bit }
+    w.pointer(mut hypr, [(PTR_BUTTON, [stamp(), btn, if down { 1 } else { 0 }])])
+}
+
+/// Let go of any mouse button still held, for a phone that drops mid-drag.
+pub fn WaylandInput.release(mut w: WaylandInput, mut hypr: Hypr) needs { Pc } {
+    for btn in [BTN_LEFT, BTN_RIGHT, BTN_MIDDLE] {
+        if (w.held & (1u32 << (btn - BTN_LEFT))) != 0 {
+            let _ = w.button(mut hypr, btn, false)
+        }
+    }
+}
+
+priv fn Link.push_key(mut k: Link, mut data: std.bytes.Bytes, code: u32, down: bool) needs { std.sys.Clock } {
+    push_msg(mut data, k.vkbd, KBD_KEY, words([stamp(), code, if down { 1 } else { 0 }]).view_of())
+    let bit: u32 = match code {
+        KEY_LEFTSHIFT => 1
+        KEY_LEFTCTRL => 4
+        KEY_LEFTALT => 8
+        KEY_LEFTMETA => 64
+        _ => 0
+    }
+    if bit != 0 {
+        k.mods = if down { k.mods | bit } else { k.mods & ~bit }
+        push_msg(mut data, k.vkbd, KBD_MODIFIERS, words([k.mods, 0, 0, 0]).view_of())
+    }
+}
+
+/// Press `code` with `mods` held around it.
+pub fn WaylandInput.chord(mut w: WaylandInput, mut hypr: Hypr, mods: [u32], code: u32) -> bool needs { Pc } {
+    let .Some(k) = w.take_link(mut hypr) else { return false }
+    if k.vkbd == 0 {
+        // The mouse still works; only keys do not.
+        let _ = w.put_back(move k, true)
+        return false
+    }
+    let ok = try {
+        let data = std.bytes.Bytes.new()
+        for m in mods { k.push_key(mut data, m, true) }
+        k.push_key(mut data, code, true)
+        k.push_key(mut data, code, false)
+        for m in mods { k.push_key(mut data, m, false) }
+        k.write(data, .None)?
+        true
+    } catch {
+        Lost {} => false,
+    }
+    w.put_back(move k, ok)
+}
+
+// ---- Text -----------------------------------------------------------------
+
+/// Keys borrowed to type text: the digit and letter rows. Low codes such as Esc
+/// are avoided because some apps act on the key's position, not its symbol.
+priv fn text_code(slot: u64) -> u32 {
+    let n = slot.to_u32()
+    if n < 12 { 2 + n } else if n < 24 { 16 + n - 12 } else if n < 36 { 30 + n - 24 } else { 43 + n - 36 }
+}
+
+const TEXT_SLOTS: u64 = 47
+/// Letters per write. The compositor passes key events on through a 4096 byte
+/// buffer, 24 bytes each. Overrun it and a letter can reach the app as pressed
+/// long before it is released, and repeat. So: at most 128 events, and never a
+/// new write before the last one was handled.
+const TEXT_BATCH: u64 = 64
+
+/// A keymap in which slot `i` types `chars[i]`, whatever the PC's layout is.
+priv fn text_keymap(chars: [u32]) -> str {
+    let codes = std.bytes.Bytes.new()
+    let syms = std.bytes.Bytes.new()
+    for i in 0..chars.len() {
+        codes.push_str("<T$i> = ${text_code(i) + 8}; ")
+        syms.push_str("key <T$i> { [ ")
+        let c = chars[i]
+        if c == 10 {
+            syms.push_str("Return")
+        } else if c == 9 {
+            syms.push_str("Tab")
+        } else {
+            syms.push_str("U")
+            syms.push_hex(c.to_u64(), 6, .Upper)
+        }
+        syms.push_str(" ] }; ")
+    }
+    let k = codes.to_str() ?? ""
+    let y = syms.to_str() ?? ""
+    "xkb_keymap { xkb_keycodes { minimum = 8; maximum = 255; $k }; xkb_types { include \"complete\" }; xkb_compat { include \"complete\" }; xkb_symbols { $y }; };"
+}
+
+priv fn Link.type_run(mut k: Link, chars: [u32], keys: [u32]) needs { std.os.Libc, std.sys.Stdio, std.sys.Clock, FdSys } fails { Lost } {
+    let .Some((fd, size)) = keymap_fd(text_keymap(chars)) else { fail Lost {} }
+    let sent = try { k.wait_done()?; k.send_keymap(k.text_kbd, fd, size)?; true } catch { Lost {} => false }
+    close_raw(fd)
+    if !sent { fail Lost {} }
+    let at: u64 = 0
+    while at < keys.len() {
+        k.wait_done()?
+        let end = std.num.min(at + TEXT_BATCH, keys.len())
+        // Press and release go in one write, so a slow PC cannot see a held key and repeat it.
+        let data = std.bytes.Bytes.new()
+        for code in keys[at..end] {
+            push_msg(mut data, k.text_kbd, KBD_KEY, words([stamp(), code, 1]).view_of())
+            push_msg(mut data, k.text_kbd, KBD_KEY, words([stamp(), code, 0]).view_of())
+        }
+        k.write(data, .None)?
+        k.ask_done(k.alloc_id())?
+        at = end
+    }
+}
+
+/// Type `text` into the focused window.
+pub fn WaylandInput.type_text(mut w: WaylandInput, mut hypr: Hypr, text: str) -> bool needs { Pc } {
+    let .Some(k) = w.take_link(mut hypr) else { return false }
+    if k.text_kbd == 0 {
+        let _ = w.put_back(move k, true)
+        return false
+    }
+    let ok = try {
+        let chars: Vec<u32> = []
+        let keys: Vec<u32> = []
+        for c in std.text.chars(text) {
+            let cp: u32 = c
+            if (cp < 32 && cp != 10 && cp != 9) || cp == 127 { continue }
+            let slot = chars.len()
+            for i in 0..chars.len() {
+                if chars[i] == cp { slot = i }
+            }
+            if slot == TEXT_SLOTS {
+                k.type_run(chars.view_of(), keys.view_of())?
+                chars.clear()
+                keys.clear()
+                slot = 0
+            }
+            if slot == chars.len() { chars.push(cp) }
+            keys.push(text_code(slot))
+        }
+        if !keys.is_empty() { k.type_run(chars.view_of(), keys.view_of())? }
+        true
+    } catch {
+        Lost {} => false,
+    }
+    w.put_back(move k, ok)
+}
+
+pub fn WaylandInput.close(move w: WaylandInput, mut hypr: Hypr) needs { Pc } {
+    w.release(mut hypr)
+    let WaylandInput { link, .. } = w
+    link.drain_with { move k => (move k).close() }
+}

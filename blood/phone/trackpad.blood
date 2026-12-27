@@ -1,82 +1,107 @@
-/// Screen 1: Precision dot-matrix trackpad surface + tactile click row + 4-key action row.
+/// The first screen: workspace keys, the focused window, a pad as large as the phone allows and two click keys.
 namespace remote_ui
+
+/// Workspaces to show: always 1 to 5, plus whatever else the PC has.
+priv fn ws_ids(h: remote_proto.HostState) -> Vec<i32> {
+    let ids: Vec<i32> = [1i32, 2i32, 3i32, 4i32, 5i32]
+    for i in 0..h.workspaces.len() {
+        if (h.workspaces[i].id > 5) { ids.push(h.workspaces[i].id) }
+    }
+    ids
+}
+
+priv fn occupied(h: remote_proto.HostState, id: i32) -> bool {
+    for i in 0..h.workspaces.len() {
+        if (h.workspaces[i].id == id && h.workspaces[i].windows > 0) { return true }
+    }
+    false
+}
+
+/// One row of numbered keys, two when there are too many to stay a thumb wide. Filled is where you are; a
+/// workspace with windows has bright figures and a bar under them, an empty one is dim with none.
+priv fn draw_workspaces(s: RemoteState, mut v: ui.View<Msg>) {
+    let look = s.look
+    let ids = ws_ids(s.host)
+    let n = ids.len()
+    let per = if (n <= 6u64) { n } else { (n + 1u64) / 2u64 }
+    let now = if (s.pending_ws != 0) { s.pending_ws } else { s.host.active_ws }
+    let tracks = cols(per)
+    v.grid("strip", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }, tracks.view_of()) { mut v =>
+        for i in 0..n {
+            let id = ids[i]
+            let on = id == now
+            let full = occupied(s.host, id)
+            let said = "Workspace ${id}, ${if (on) { "current" } else if (full) { "has windows" } else { "empty" }}"
+            v.stack("ws_${id}", ui.Box { w: .Fill, h: .Fixed { pt: 52.0 } }) { mut v =>
+                let cap: Cap = if (on) { .Filled } else if (full) { .Quiet } else { .Plain }
+                icon_key_base(mut v, look, said, cap, .WsSwitch { ws: id })
+                v.col("art", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 2.0 }) { mut v =>
+                    let ink = if (on) { look.ground } else if (full) { look.ink } else { look.soft }
+                    let st = v.style(ui.Style { color: .Some(ink), font: look.font(.Number, .Center) })
+                    v.text_box("num", "${id}", .Fill, .Hug, st)
+                    let bar = v.style(ui.Style { bg: .Some(if (full) { ink } else { ui.Color.clear() }), radius: 1.5 })
+                    v.rect("bar", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 3.0 }, style: bar })
+                    v.decorative()
+                }
+                v.decorative()
+            }
+        }
+    }
+}
+
+priv fn focused_title(h: remote_proto.HostState) -> str {
+    for i in 0..h.windows.len() {
+        let w = h.windows[i]
+        if (w.focused) { return if (w.title != "") { w.title.clone() } else { w.class_name.clone() } }
+    }
+    ""
+}
 
 pub fn draw_trackpad(s: RemoteState, mut v: ui.View<Msg>) {
     let look = s.look
+    let on = s.pad.active
     let pad_bg = v.style(ui.Style {
         bg: .Some(look.panel)
-        border: .Some(if (s.pad_active) { look.accent } else { look.edge })
-        border_w: if (s.pad_active) { 1.5 } else { 1.0 }
+        border: .Some(if (on) { look.accent } else { look.ink.with_alpha(0.16) })
+        border_w: if (on) { 1.5 } else { 1.0 }
         radius: look.corner_panel
         clip_children: true
     })
+    let none = s.connected() && s.host.input_mode == "none"
 
-    let pad_w = if (s.width > 40.0) { s.width - 40.0 } else { 320.0 }
-    let pad_h = if (s.height > 260.0) { s.height - 250.0 } else { 420.0 }
+    v.col("trackpad", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets { left: 16.0, top: 4.0, right: 16.0, bottom: 8.0 } }) { mut v =>
+        draw_workspaces(s, mut v)
+        one_line(mut v, look, "title", .Meta, focused_title(s.host), look.soft, .Center)
 
-    v.col("trackpad", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets { left: 20.0, top: 8.0, right: 20.0, bottom: 16.0 } }) { mut v =>
-        // Thin connection banner only when disconnected
-        if (s.conn.status != "connected") {
-            kit.notice_line(mut v, look, "disc_note", "Disconnected — tap Link to pair", .Soft)
-        }
-
-        // Hero tactile precision trackpad surface with dot-matrix texture & corner reticles
         v.stack("pad_surface", ui.Box { w: .Fill, h: .Fill, style: pad_bg }) { mut v =>
-            let dot_ink = if (s.pad_active) { look.accent.with_alpha(0.24) } else { look.ink.with_alpha(0.14) }
-            let ret_ink = if (s.pad_active) { look.accent.with_alpha(0.65) } else { look.ink.with_alpha(0.28) }
-            v.canvas_static("matrix", ui.Size { w: pad_w, h: pad_h }) { mut c =>
-                let step: f32 = 24.0
-                let dot_stroke = ui.canvas.StrokeStyle { width: 1.5, ink: dot_ink }
-                let cols = (pad_w / step).to_i32()
-                let rows = (pad_h / step).to_i32()
-                for ry in 1..rows {
-                    let y = ry.to_f32() * step
-                    for cx in 1..cols {
-                        let x = cx.to_f32() * step
-                        c.line(ui.canvas.Pt.new(x - 0.75, y), ui.canvas.Pt.new(x + 0.75, y), dot_stroke)
-                    }
-                }
-                // L-shaped corner reticles
-                let ret = ui.canvas.StrokeStyle { width: 1.5, ink: ret_ink }
-                let m: f32 = 14.0
-                let l: f32 = 16.0
-                // Top-left
-                c.line(ui.canvas.Pt.new(m, m), ui.canvas.Pt.new(m + l, m), ret)
-                c.line(ui.canvas.Pt.new(m, m), ui.canvas.Pt.new(m, m + l), ret)
-                // Top-right
-                c.line(ui.canvas.Pt.new(pad_w - m - l, m), ui.canvas.Pt.new(pad_w - m, m), ret)
-                c.line(ui.canvas.Pt.new(pad_w - m, m), ui.canvas.Pt.new(pad_w - m, m + l), ret)
-                // Bottom-left
-                c.line(ui.canvas.Pt.new(m, pad_h - m), ui.canvas.Pt.new(m + l, pad_h - m), ret)
-                c.line(ui.canvas.Pt.new(m, pad_h - m - l), ui.canvas.Pt.new(m, pad_h - m), ret)
-                // Bottom-right
-                c.line(ui.canvas.Pt.new(pad_w - m - l, pad_h - m), ui.canvas.Pt.new(pad_w - m, pad_h - m), ret)
-                c.line(ui.canvas.Pt.new(pad_w - m, pad_h - m - l), ui.canvas.Pt.new(pad_w - m, pad_h - m), ret)
-            }
-
-            // Quiet bottom-left whisper status
-            v.col("hint", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets { left: 16.0, bottom: 14.0, right: 16.0 } }) { mut v =>
-                if (s.pad_active) {
-                    kit.text(mut v, look, "state", .Meta, "Tracking", .Accent)
-                } else {
-                    kit.text(mut v, look, "state", .Meta, "Tap · 2-finger scroll · 3-finger workspace", .Soft)
+            let w = std.num.max<f32>(s.width - 32.0, 100.0)
+            let h = std.num.max<f32>(s.height - 260.0, 100.0)
+            let ink = look.ink.with_alpha(0.07)
+            v.canvas("texture", ui.Size { w, h }) { mut c, _ =>
+                let step: f32 = 28.0
+                let dots = ui.canvas.StrokeStyle { width: 1.6, ink, dash_period: step, dash_duty: 1.6 / step, caps: ui.CAP_DASH }
+                let rows = std.num.min<u64>((h / step).to_u64(), 40u64)
+                for i in 0..rows {
+                    let y = (i.to_f32() + 0.75) * step
+                    c.line(ui.canvas.Pt.new(20.0, y), ui.canvas.Pt.new(w - 12.0, y), dots)
                 }
             }
             v.decorative()
+            v.col("words", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center, pad: ui.Insets.all(28.0) }) { mut v =>
+                if (none) {
+                    let st = v.style(ui.Style { color: .Some(look.ink), font: look.font(.Body, .Center) })
+                    v.text_box("none", "The cursor can't move yet. Log in on your PC, or update Omarchy Remote there.", .Fill, .Hug, st)
+                } else if (!s.pad.used) {
+                    let st = v.style(ui.Style { color: .Some(look.soft), font: look.font(.Meta, .Center) })
+                    v.text_box("hint", "Tap to click. Tap, then drag to hold. Two fingers scroll, three switch workspace.", .Fill, .Hug, st)
+                }
+                v.decorative()
+            }
         }
 
-        // Tactile Mouse Click Row (2/3 Left Click, 1/3 Right)
-        v.grid("clicks", ui.Box { w: .Fill, h: .Fixed { pt: 54.0 }, gap: 10.0 }, [.Fr { n: 2.0 }, .Fr { n: 1.0 }]) { mut v =>
-            kit.button(mut v, look, "left", "Left Click", .Quiet, .ClickBtn { btn: "left" })
-            kit.button(mut v, look, "right", "Right", .Quiet, .ClickBtn { btn: "right" })
-        }
-
-        // Clean 4-Key Action Row (Enter is the ONE filled accent button)
-        v.grid("qkeys", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }, [.Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }]) { mut v =>
-            kit.button(mut v, look, "esc", "Esc", .Quiet, .TapKey { key: "esc" })
-            kit.button(mut v, look, "super", "Super", .Quiet, .TapKey { key: "super" })
-            kit.button(mut v, look, "tab", "Tab", .Quiet, .TapKey { key: "tab" })
-            kit.button(mut v, look, "enter", "Enter", .Filled, .TapKey { key: "enter" })
+        v.grid("clicks", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }, [.Fr { n: 1.0 }, .Fr { n: 1.0 }]) { mut v =>
+            word_key(mut v, look, "left", "Left", .Quiet, 68.0, .ClickBtn { btn: "left" }, "Left click")
+            word_key(mut v, look, "right", "Right", .Quiet, 68.0, .ClickBtn { btn: "right" }, "Right click")
         }
     }
 }

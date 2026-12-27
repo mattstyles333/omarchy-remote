@@ -8,6 +8,10 @@ extern service Host {
     fn set_pad_rect(packed: u64) = "remote_set_pad_rect"
 }
 
+/// The host's key-down event, and the Escape code Android's Back arrives as.
+priv const KEY_EVENT: u32 = 7u32
+priv const KEY_BACK: i32 = 27
+
 pub struct App {
     surface: ui.android.Surface<Msg>
     state: RemoteState
@@ -15,6 +19,7 @@ pub struct App {
     turning: bool = false
     ready: bool = false
     reading: bool = false
+    backed: bool = false
     reader: Vec<u8> = []
     last_pad_rect: u64 = 0u64
 }
@@ -69,12 +74,15 @@ pub fn event(
         let _ = kit.fonts(handle)
     }
 
+    app.backed = false
     app.take(handle, ev, text)
     app.drain_commands()
 
     let bytes: u32 = if (app.field() is .Some((i, _))) { app.state.fields.budget(i) } else { 0u32 }
     let wait: u32 = if (app.turning) { ui.android.REQ_WANTS_FRAME } else { 0u32 }
-    app.surface.requests(bytes, false) | wait
+    let back: u32 = if (app.state.settings_open) { ui.android.REQ_BACK } else { 0u32 }
+    let handled: u32 = if (app.backed) { ui.android.REQ_HANDLED } else { 0u32 }
+    app.surface.requests(bytes, false) | wait | back | handled
 }
 
 @export("blood_android_snapshot")
@@ -150,49 +158,39 @@ priv fn App.take(mut app: App, handle: u64, ev: ui.engine.HostEvent, data: [u8])
         return
     }
 
-    if (ev.kind == ui.engine.EV_DOWN) {
-        let x = ev.a.to_f32() / 16.0
-        let y = ev.b.to_f32() / 16.0
-        app.state.last_tap_x = x
-        app.state.last_tap_y = y
-        if (app.state.tab == .Trackpad && !app.state.keyboard_open) {
-            if (app.surface.inner.window.rect_of(pad_surface_id()) is .Some(r)) {
-                if (r.contains(x, y)) {
-                    app.state.pad_active = true
-                    app.state.pad_last_x = x
-                    app.state.pad_last_y = y
-                    app.state.pad_down_ns = ev.t_ns
-                    app.state.pad_moved = 0.0
-                    app.surface.inner.window.invalidate()
-                    return
-                }
-            }
-        }
-    }
-
-    if (ev.kind == ui.engine.EV_MOVE && app.state.pad_active) {
-        let x = ev.a.to_f32() / 16.0
-        let y = ev.b.to_f32() / 16.0
-        let dx_f = (x - app.state.pad_last_x) * app.state.prefs.sensitivity.to_f32()
-        let dy_f = (y - app.state.pad_last_y) * app.state.prefs.sensitivity.to_f32()
-        app.state.pad_last_x = x
-        app.state.pad_last_y = y
-        app.state.pad_moved += std.f32.abs(dx_f) + std.f32.abs(dy_f)
-        let dx = dx_f.to_i32()
-        let dy = dy_f.to_i32()
-        if (dx != 0 || dy != 0) {
-            app.state.out.send_cmd(remote_proto.RemoteCommand.r#move(dx, dy))
-        }
+    if (ev.kind == KEY_EVENT && ev.a == KEY_BACK && app.state.settings_open) {
+        app.state.settings_open = false
+        app.state.unpair_ask = false
+        app.backed = true
+        app.surface.inner.window.invalidate()
         return
     }
 
-    if ((ev.kind == ui.engine.EV_UP || ev.kind == ui.engine.EV_BLUR) && app.state.pad_active) {
-        app.state.pad_active = false
-        let elapsed_ms = ev.t_ns.saturating_sub(app.state.pad_down_ns) / 1_000_000u64
-        if (ev.kind == ui.engine.EV_UP && app.state.pad_moved < 8.0 && elapsed_ms < 250u64) {
-            app.state.out.send_cmd(remote_proto.RemoteCommand.click("left"))
-            app.state.out.buzz("tick", app.state.prefs.haptics)
+    if (ev.kind == ui.engine.EV_DOWN && app.state.tab == .Trackpad && !app.state.settings_open && !app.state.pairing()) {
+        let x = ev.a.to_f32() / 16.0
+        let y = ev.b.to_f32() / 16.0
+        if (app.surface.inner.window.rect_of(pad_surface_id()) is .Some(r)) {
+            if (r.contains(x, y)) {
+                app.state.pad.down(x, y, ev.t_ns)
+                app.surface.inner.window.invalidate()
+                return
+            }
         }
+    }
+    if (ev.kind == ui.engine.EV_DOWN) {
+        app.state.last_tap_x = ev.a.to_f32() / 16.0
+        app.state.last_tap_y = ev.b.to_f32() / 16.0
+    }
+
+    // A moving finger sends and redraws nothing.
+    if (ev.kind == ui.engine.EV_MOVE && app.state.pad.active) {
+        let sens = app.state.prefs.sensitivity.to_f32()
+        app.state.pad.moved_to(ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0, ev.t_ns, sens, mut app.state.out)
+        return
+    }
+
+    if ((ev.kind == ui.engine.EV_UP || ev.kind == ui.engine.EV_BLUR) && app.state.pad.active) {
+        app.state.pad.up(ev.kind, ev.t_ns, app.state.prefs.haptics, mut app.state.out)
         app.surface.inner.window.invalidate()
         return
     }
@@ -215,11 +213,17 @@ priv fn App.hear(mut app: App, code: i32, data: [u8], now_ns: u64) {
     let raw = try { std.text.from_utf8_slice(data)? } catch { _ => return }
     if (code == SLICE_CONN) {
         let conn = try { std.json.decode<remote_proto.ConnStatus>(raw)? } catch { _ => return }
-        let was_connected = app.state.conn.status == "connected"
-        let now_connected = conn.status == "connected"
+        let was_paired = app.state.conn.paired
         app.state.conn = conn
-        if (!was_connected && now_connected && app.state.tab == .Connect) {
+        app.state.seen_conn = true
+        if (!was_paired && app.state.conn.paired) {
+            app.state.settings_open = false
             app.state.tab = .Trackpad
+        }
+        if (!app.state.connected()) {
+            app.state.pad.release(mut app.state.out)
+            app.state.pending_ws = 0
+            app.state.level_drag = .None
         }
         app.surface.inner.window.invalidate()
         return
@@ -227,6 +231,7 @@ priv fn App.hear(mut app: App, code: i32, data: [u8], now_ns: u64) {
     if (code == SLICE_STATE) {
         let st = try { std.json.decode<remote_proto.HostState>(raw)? } catch { _ => return }
         app.state.host = st
+        app.state.pending_ws = 0
         app.surface.inner.window.invalidate()
         return
     }
@@ -327,8 +332,9 @@ priv fn App.tick(mut app: App, handle: u64, ev: ui.engine.HostEvent) needs { Hos
         let _ = app.surface.overlay(id)
     }
 
-    // Report trackpad rect only when Trackpad tab is active and keyboard bar is closed.
-    let next_rect: u64 = if (app.state.tab == .Trackpad && !app.state.keyboard_open) {
+    // Kotlin reads two and three finger gestures inside this rect; it is empty while the pad is not on screen.
+    let shown = app.state.tab == .Trackpad && !app.state.settings_open && !app.state.pairing()
+    let next_rect: u64 = if (shown) {
         if (app.surface.inner.window.rect_of(pad_surface_id()) is .Some(r)) {
             pack_rect(r.x, r.y, r.w, r.h)
         } else { 0u64 }
@@ -346,220 +352,3 @@ priv fn App.tick(mut app: App, handle: u64, ev: ui.engine.HostEvent) needs { Hos
     }
 }
 
-impl ui.App<Msg> for RemoteState {
-    fn draw(s: Self, mut v: ui.View<Msg>) {
-        let look = s.look
-        let bg = v.style(ui.Style { bg: .Some(look.ground) })
-        v.stack("remote", ui.Box { w: .Fill, h: .Fill, style: bg }) { mut v =>
-            v.col("shell", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { top: s.top, bottom: s.bottom } }) { mut v =>
-                // Minimal frameless top bar flush on ground
-                v.row("header", ui.Box { w: .Fill, h: .Fixed { pt: 48.0 }, align: .Center, justify: .SpaceBetween, gap: 8.0, pad: ui.Insets { left: 20.0, right: 20.0 } }) { mut v =>
-                    v.row("hdr_left", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
-                        let dot_color = if (s.conn.status == "connected") { look.live }
-                            else if (s.conn.status == "pairing" || s.conn.status == "connecting") { look.accent }
-                            else if (s.conn.status == "error") { look.fail }
-                            else { look.soft }
-                        let dot_st = v.style(ui.Style { bg: .Some(dot_color), radius: 4.0 })
-                        v.rect("dot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: dot_st })
-                        let title = if (s.conn.host != "") { s.conn.host.clone() }
-                            else if (s.host.host != "") { s.host.host.clone() }
-                            else { "Omarchy Remote" }
-                        kit.text(mut v, look, "host", .Body, title, .Ink)
-                        let lat_txt = if (s.conn.status == "connected" && s.conn.latency_ms > 0) {
-                            "${s.conn.latency_ms} ms"
-                        } else if (s.conn.status != "") {
-                            s.conn.status.clone()
-                        } else {
-                            "unpaired"
-                        }
-                        kit.text_end(mut v, look, "hdr_stat", .Meta, lat_txt, .Soft)
-                    }
-                    kit.chip(mut v, look, "kbd_chip", "Keys", s.keyboard_open, .ToggleKeyboard)
-                }
-
-                // Active screen body
-                v.stack("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                    match s.tab {
-                        .Trackpad => draw_trackpad(s, mut v)
-                        .Controls => draw_controls(s, mut v)
-                        .Hyprland => draw_hypr(s, mut v)
-                        .Connect => draw_connect(s, mut v)
-                    }
-                }
-
-                // Frameless 4-tab bottom navigation flush on ground
-                kit.divider(mut v, look, "nav_div")
-                v.row("bottom_nav", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 16.0, top: 8.0, right: 16.0, bottom: 10.0 } }) { mut v =>
-                    kit.tabs(
-                        mut v, look, "tabs",
-                        ["Pad", "Media", "Desk", "Link"],
-                        s.tab.index(),
-                        { idx => Msg.SelectTab { tab: idx } }
-                    )
-                }
-            }
-
-            // Floating keyboard overlay riding above Android's soft IME
-            if (s.keyboard_open) {
-                draw_keyboard_bar(s, mut v)
-            }
-        }
-    }
-
-    fn on(mut s: Self, msg: Msg, mut cmds: ui.Cmds<Msg>) {
-        match msg {
-            .Noop => ()
-            .SelectTab { tab } => {
-                s.tab = Tab.from_index(tab)
-                s.keyboard_open = false
-                s.out.buzz("tick", s.prefs.haptics)
-            }
-            .ClickBtn { btn } => {
-                s.out.send_cmd(remote_proto.RemoteCommand.click(btn))
-                s.out.buzz("click", s.prefs.haptics)
-            }
-            .TapKey { key } => {
-                s.out.send_cmd(remote_proto.RemoteCommand.key(key, s.mods.to_wire()))
-                s.out.buzz("tick", s.prefs.haptics)
-            }
-            .ToggleKeyboard => {
-                s.keyboard_open = !s.keyboard_open
-                if (s.keyboard_open) {
-                    s.want_focus = "type_bar"
-                }
-                s.out.buzz("tick", s.prefs.haptics)
-            }
-            .ToggleMod { mod_name } => {
-                if (mod_name == "ctrl") { s.mods.ctrl = !s.mods.ctrl }
-                else if (mod_name == "alt") { s.mods.alt = !s.mods.alt }
-                else if (mod_name == "shift") { s.mods.shift = !s.mods.shift }
-                else if (mod_name == "super") { s.mods.super_key = !s.mods.super_key }
-                s.out.buzz("tick", s.prefs.haptics)
-            }
-            .SendText => {
-                let txt = s.fields.text("type_bar")
-                if (txt != "") {
-                    // Never log typed text.
-                    s.out.send_cmd(remote_proto.RemoteCommand.text(txt))
-                    s.fields.write("type_bar", "")
-                    s.out.buzz("tick", s.prefs.haptics)
-                }
-            }
-            .Shortcut { key } => {
-                s.out.send_cmd(remote_proto.RemoteCommand.key(key, "ctrl"))
-                s.out.buzz("tick", s.prefs.haptics)
-            }
-            .MediaAction { action } => {
-                s.out.send_cmd(remote_proto.RemoteCommand.media(action))
-                s.out.buzz("tick", s.prefs.haptics)
-            }
-            .VolDelta { delta } => {
-                s.out.send_cmd(remote_proto.RemoteCommand.vol_delta(delta))
-                s.out.buzz("tick", s.prefs.haptics)
-            }
-            .VolMute => {
-                s.out.send_cmd(remote_proto.RemoteCommand.vol_mute())
-                s.out.buzz("click", s.prefs.haptics)
-            }
-            .BrightDelta { delta } => {
-                s.out.send_cmd(remote_proto.RemoteCommand.bright_delta(delta))
-                s.out.buzz("tick", s.prefs.haptics)
-            }
-            .ClipPush => {
-                s.out.send_raw(bridge_action_json("clip_push"))
-                s.out.buzz("click", s.prefs.haptics)
-            }
-            .ClipPull => {
-                s.out.send_raw(bridge_action_json("clip_pull"))
-                s.out.buzz("click", s.prefs.haptics)
-            }
-            .PowerWake => {
-                s.out.send_cmd(remote_proto.RemoteCommand.power("dpms_on"))
-                s.out.buzz("tick", s.prefs.haptics)
-            }
-            .PowerHold(step) => {
-                handle_power_hold(mut s, step, mut cmds)
-            }
-            .WsSwitch { ws } => {
-                s.out.send_cmd(remote_proto.RemoteCommand.ws_switch(ws))
-                s.out.buzz("ws", s.prefs.haptics)
-            }
-            .WsDelta { delta } => {
-                s.out.send_cmd(remote_proto.RemoteCommand.ws_delta(delta))
-                s.out.buzz("ws", s.prefs.haptics)
-            }
-            .WinFocus { addr } => {
-                s.out.send_cmd(remote_proto.RemoteCommand.win_focus(addr))
-                s.out.buzz("tick", s.prefs.haptics)
-            }
-            .WinFloat => {
-                s.out.send_cmd(remote_proto.RemoteCommand.win_float())
-                s.out.buzz("tick", s.prefs.haptics)
-            }
-            .WinFullscreen => {
-                s.out.send_cmd(remote_proto.RemoteCommand.win_fullscreen())
-                s.out.buzz("tick", s.prefs.haptics)
-            }
-            .WinClose { addr } => {
-                s.out.send_cmd(remote_proto.RemoteCommand.win_close(addr))
-                s.out.buzz("click", s.prefs.haptics)
-            }
-            .RunMacro { id } => {
-                s.out.send_cmd(remote_proto.RemoteCommand.macro(id))
-                s.out.buzz("click", s.prefs.haptics)
-            }
-            .PairScan => {
-                s.out.send_raw(bridge_action_json("pair_scan"))
-                s.out.buzz("click", s.prefs.haptics)
-            }
-            .PairPaste => {
-                s.out.send_raw(bridge_action_json("pair_paste"))
-                s.out.buzz("click", s.prefs.haptics)
-            }
-            .PairManual => {
-                let url = s.fields.text("pair_url").trim()
-                let code = s.fields.text("pair_code").trim()
-                if (url != "" && code != "") {
-                    s.out.send_raw(bridge_pair_manual_json(url, code))
-                    s.fields.write("pair_code", "")
-                    s.out.buzz("click", s.prefs.haptics)
-                }
-            }
-            .Reconnect => {
-                s.out.send_raw(bridge_action_json("reconnect"))
-                s.out.buzz("tick", s.prefs.haptics)
-            }
-            .Disconnect => {
-                s.out.send_raw(bridge_action_json("disconnect"))
-                s.out.buzz("tick", s.prefs.haptics)
-            }
-            .Unpair => {
-                s.out.send_raw(bridge_action_json("unpair"))
-                s.out.buzz("hold", s.prefs.haptics)
-            }
-            .FocusField { name } => {
-                s.want_focus = name.clone()
-            }
-            .PickTheme { theme } => {
-                s.prefs.theme = theme_wire(theme)
-                s.pending_theme = .Some(theme)
-                s.out.send_raw(bridge_set_pref_json(s.prefs))
-                s.out.buzz("tick", s.prefs.haptics)
-            }
-            .SensDelta { delta } => {
-                s.prefs.sensitivity = std.num.clamp(s.prefs.sensitivity + delta, 0.8, 2.5)
-                s.out.send_raw(bridge_set_pref_json(s.prefs))
-                s.out.buzz("tick", s.prefs.haptics)
-            }
-            .ToggleNaturalScroll { on } => {
-                s.prefs.natural_scroll = on
-                s.out.send_raw(bridge_set_pref_json(s.prefs))
-                s.out.buzz("tick", s.prefs.haptics)
-            }
-            .ToggleHaptics { on } => {
-                s.prefs.haptics = on
-                s.out.send_raw(bridge_set_pref_json(s.prefs))
-            }
-        }
-    }
-}

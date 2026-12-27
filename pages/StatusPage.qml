@@ -157,12 +157,12 @@ ModuleList {
         Label {
           width: root.width * 0.4
           caption: true
-          text: "Input driver"
+          text: "Input"
         }
         Label {
           width: root.width * 0.6
           horizontalAlignment: Text.AlignRight
-          text: root.svc?.uinputReady ? "/dev/uinput active" : "Fallback (ydotool/wtype)"
+          text: root.svc?.inputReady ? "Working" : "Not available"
         }
       }
 

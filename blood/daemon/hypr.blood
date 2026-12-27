@@ -1,0 +1,123 @@
+namespace remote_daemon
+
+// The running Hyprland: which instance it is, and requests over its socket.
+
+/// How long Hyprland may take to answer before we give up.
+const HYPR_TIMEOUT_NS: u64 = 2_000_000_000
+
+pub struct Hypr {
+    runtime_dir: str
+    /// Instance signature in use, empty until one has answered.
+    sig: str
+    /// Wayland socket name of that instance.
+    display: str
+}
+
+pub fn Hypr.new() -> Hypr needs { std.sys.Env } {
+    Hypr { runtime_dir: std.sys.Env.var_non_empty("XDG_RUNTIME_DIR") ?? "", sig: "", display: "" }
+}
+
+priv fn Hypr.open(h: Hypr, sig: str) -> Option<std.os.Fd> needs { std.os.Libc } {
+    let fd = std.os.unix_connect("${h.runtime_dir}/hypr/$sig/.socket.sock") catch {
+        std.os.Errno { .. } => return .None,
+    }
+    .Some(move fd)
+}
+
+priv fn Hypr.adopt(mut h: Hypr, sig: str) needs { std.sys.Fs } {
+    h.sig = sig.clone()
+    h.display = ""
+    // hyprland.lock: process id on line 1, Wayland socket name on line 2.
+    let lock = std.sys.Fs.read_text("${h.runtime_dir}/hypr/$sig/hyprland.lock") catch {
+        std.sys.IoError { .. } => return,
+        std.Malformed { .. } => return,
+    }
+    let lines = lock.split("\n")
+    if lines.len() >= 2 { h.display = lines[1].trim().clone() }
+}
+
+/// Instance directories are named <commit>_<start time>_<random>.
+priv fn start_time(sig: str) -> u64 {
+    let parts = sig.split("_")
+    if parts.len() < 2 { return 0 }
+    std.num.parse_u64(parts[1]) catch {
+        std.Malformed { .. } => 0,
+        std.Overflow { .. } => 0,
+    }
+}
+
+/// Connect to the instance in use, else the one in the environment, else the
+/// newest one that answers. A daemon that outlives a Hyprland restart moves on.
+priv fn Hypr.connect(mut h: Hypr) -> Option<std.os.Fd> needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
+    if h.runtime_dir.is_empty() { return .None }
+    if !h.sig.is_empty() {
+        if h.open(h.sig) is .Some(fd) {
+            // The lock file may have been missing or half written the first time.
+            if h.display.is_empty() { h.adopt(h.sig.clone()) }
+            return .Some(move fd)
+        }
+    }
+    if std.sys.Env.var_non_empty("HYPRLAND_INSTANCE_SIGNATURE") is .Some(sig) {
+        if h.open(sig) is .Some(fd) {
+            h.adopt(sig)
+            return .Some(move fd)
+        }
+    }
+    let entries = std.sys.Fs.list("${h.runtime_dir}/hypr") catch {
+        std.sys.IoError { .. } => return .None,
+    }
+    entries.sort_by_key { e => std.u64.MAX - start_time(e.name) }
+    for e in entries {
+        if h.open(e.name) is .Some(fd) {
+            h.adopt(e.name)
+            return .Some(move fd)
+        }
+    }
+    .None
+}
+
+/// Send one raw request. `None` when Hyprland cannot be reached.
+pub fn Hypr.request(mut h: Hypr, req: str) -> Option<str> needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
+    let .Some(fd) = h.connect() else { return .None }
+    let reply = std.bytes.Bytes.new()
+    let ok = try {
+        std.os.send_all(fd, std.bytes.of_str(req).view_of())?
+        while std.sys.read_fd_within(fd.borrow().raw_fd(), "hyprland", mut reply, HYPR_TIMEOUT_NS, false)? > 0 {}
+        true
+    } catch {
+        std.os.Errno { .. } => false,
+        std.sys.IoError { .. } => false,
+    }
+    std.os.close_quiet(move fd)
+    if !ok { return .None }
+    // Window titles can hold broken UTF-8; one bad title must not hide every window.
+    .Some(std.text.from_utf8_lossy(reply.view_of()))
+}
+
+/// Path of the Wayland socket to use, if there is a session.
+pub fn Hypr.wayland_socket(mut h: Hypr) -> Option<str> needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
+    let .Some(fd) = h.connect() else { return .None }
+    std.os.close_quiet(move fd)
+    if h.display.is_empty() {
+        .None
+    } else if h.display.starts_with("/") {
+        .Some(h.display.clone())
+    } else {
+        .Some("${h.runtime_dir}/${h.display}")
+    }
+}
+
+/// Environment for commands that must reach this session (wtype, wl-copy). The
+/// daemon can start before Hyprland, so its own environment may not name it.
+pub fn Hypr.child_env(h: Hypr) -> Option<Vec<str>> needs { std.sys.Env } {
+    if h.display.is_empty() { return .None }
+    let env: Vec<str> = []
+    for (k, v) in std.sys.Env.vars() {
+        if k != "WAYLAND_DISPLAY" && k != "HYPRLAND_INSTANCE_SIGNATURE" {
+            env.push("$k=$v")
+        }
+    }
+    env.push("WAYLAND_DISPLAY=${h.display}")
+    env.push("HYPRLAND_INSTANCE_SIGNATURE=${h.sig}")
+    .Some(env)
+}

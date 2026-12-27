@@ -1,0 +1,70 @@
+/// The keyboard tab: a text box that sends to the PC, latching modifiers, and the keys a phone keyboard lacks.
+namespace remote_ui
+
+priv fn key_row(mut v: ui.View<Msg>, key: str, n: u64, body: |mut ui.View<Msg>| -> ()) {
+    let tracks = cols(n)
+    v.grid(key, ui.Box { w: .Fill, h: .Hug, gap: 8.0 }, tracks.view_of(), body)
+}
+
+priv fn latch(mut v: ui.View<Msg>, look: kit.Look, name: str, label: str, on: bool) {
+    let said = "${label}, ${if (on) { "on" } else { "off" }}"
+    word_key(mut v, look, name, label, if (on) { .Lit } else { .Quiet }, 58.0, .ToggleMod { mod_name: name.clone() }, said)
+}
+
+pub fn draw_keys(s: RemoteState, mut v: ui.View<Msg>) {
+    let look = s.look
+    v.scroll("keys_scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("keys", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets { left: 16.0, top: 4.0, right: 16.0, bottom: 12.0 } }) { mut v =>
+            let field_bg = ui.Style {
+                bg: .Some(look.ink.with_alpha(0.018))
+                border: .Some(look.ink.with_alpha(0.16))
+                border_w: 1.0
+                radius: look.corner_control
+                color: .Some(look.ink)
+                caret_ink: .Some(look.ink)
+                font: look.font(.Body)
+            }
+            v.stack("type_wrap", ui.Box { w: .Fill, h: .Fixed { pt: std.num.max<f32>(56.0, look.pt(look.body.size) * 3.0) } }) { mut v =>
+                s.fields.declare(mut v, "type_bar", "Text to send to the PC", field_bg)
+            }
+            key_row(mut v, "send_row", 2u64) { mut v =>
+                word_key(mut v, look, "send", "Send", .Filled, 58.0, .SendText { enter: false })
+                word_key(mut v, look, "send_enter", "Send + Enter", .Quiet, 58.0, .SendText { enter: true })
+            }
+            v.spacer("gap1", .Fill, .Fixed { pt: 4.0 })
+            key_row(mut v, "mods", 4u64) { mut v =>
+                latch(mut v, look, "ctrl", "Ctrl", s.mods.ctrl)
+                latch(mut v, look, "alt", "Alt", s.mods.alt)
+                latch(mut v, look, "shift", "Shift", s.mods.shift)
+                latch(mut v, look, "super", "Super", s.mods.super_key)
+            }
+            key_row(mut v, "named", 3u64) { mut v =>
+                word_key(mut v, look, "esc", "Esc", .Quiet, 58.0, .TapKey { key: "esc" }, "Escape")
+                word_key(mut v, look, "tab", "Tab", .Quiet, 58.0, .TapKey { key: "tab" })
+                word_key(mut v, look, "bksp", "Backspace", .Quiet, 58.0, .TapKey { key: "backspace" })
+            }
+            key_row(mut v, "named2", 3u64) { mut v =>
+                word_key(mut v, look, "superkey", "Super key", .Quiet, 58.0, .TapKey { key: "super" }, "Press Super")
+                word_key(mut v, look, "launcher", "Launcher", .Quiet, 58.0, .TapKey { key: "launcher" })
+                word_key(mut v, look, "del", "Delete", .Quiet, 58.0, .TapKey { key: "delete" })
+            }
+            v.spacer("gap2", .Fill, .Fixed { pt: 4.0 })
+            key_row(mut v, "arrows_up", 3u64) { mut v =>
+                word_key(mut v, look, "undo", "Undo", .Quiet, 60.0, .Shortcut { key: "undo" })
+                icon_key(mut v, look, "up", .Up, "Up arrow", .Quiet, 60.0, .TapKey { key: "up" })
+                word_key(mut v, look, "enter", "Enter", .Quiet, 60.0, .TapKey { key: "enter" })
+            }
+            key_row(mut v, "arrows_low", 3u64) { mut v =>
+                icon_key(mut v, look, "left", .Left, "Left arrow", .Quiet, 60.0, .TapKey { key: "left" })
+                icon_key(mut v, look, "down", .Down, "Down arrow", .Quiet, 60.0, .TapKey { key: "down" })
+                icon_key(mut v, look, "right", .Right, "Right arrow", .Quiet, 60.0, .TapKey { key: "right" })
+            }
+            v.spacer("gap3", .Fill, .Fixed { pt: 4.0 })
+            key_row(mut v, "edits", 3u64) { mut v =>
+                word_key(mut v, look, "copy", "Copy", .Quiet, 58.0, .Shortcut { key: "copy" })
+                word_key(mut v, look, "paste", "Paste", .Quiet, 58.0, .Shortcut { key: "paste" })
+                word_key(mut v, look, "close", "Close window", .Quiet, 58.0, .Shortcut { key: "close" }, "Close window")
+            }
+        }
+    }
+}

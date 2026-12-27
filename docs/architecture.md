@@ -35,6 +35,12 @@ OpenTunnel terminates TLS so Blood does not handle transport cryptography direct
 - Commands are sent as JSON ops over `POST /v1/cmd` or as RFC 6455 WebSocket text frames on `/v1/ws`.
 - State snapshots (volume, brightness, media, workspaces, active window, macros) are returned by `GET /v1/state`.
 
+## Controlling the PC
+
+- `hypr.blood` finds the running Hyprland (it can start after the daemon, or restart) and sends requests over its socket. Omarchy 4 configures Hyprland in Lua, so commands are Lua dispatchers such as `hl.dsp.focus({ workspace = "2" })`; the older form is tried if that is refused. Anything but `ok` is reported to the phone.
+- `wayland.blood` is a small Wayland client. It creates a virtual pointer and virtual keyboards, so no root setup or helper program is needed. Buttons are released when a phone disconnects.
+- `os.blood` holds clock, random, and child process helpers. The daemon has no C sources.
+
 ## Android Kotlin ↔ Blood `BloodView` Bridge
 
 - Kotlin handles Android platform services: OkHttp HTTPS/WSS transport, Camera2 + ZXing QR scanning, secure token storage, and lifecycle events.

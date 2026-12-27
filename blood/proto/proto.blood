@@ -154,6 +154,8 @@ pub struct HostState {
     pub windows: Vec<WindowInfo> = []
     pub macros: Vec<MacroDef> = []
     pub uinput_ready: bool = false
+    /// How the PC moves the cursor: "wayland", or "none" when it cannot.
+    pub input_mode: str = ""
     pub tunnel_url: str = ""
 }
 
