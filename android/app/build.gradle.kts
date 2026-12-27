@@ -5,7 +5,7 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
-val bloodVersion = "0.0.23"
+val bloodVersion = "0.0.24"
 val remoteNdk = "30.0.16248370"
 
 /** Builds the Blood phone package into an arm64 shared library for the APK. */
@@ -114,7 +114,7 @@ androidComponents {
         version.set(bloodVersion)
         compiler.set(
             providers.environmentVariable("BLOOD_BIN")
-                .orElse(providers.systemProperty("user.home").map { "$it/.local/opt/blood-$bloodVersion/blood" }),
+                .orElse(providers.systemProperty("user.home").map { "$it/.blood/toolchains/v$bloodVersion/blood" }),
         )
         ndkVersion.set(remoteNdk)
         ndk.set(sdk.map { it.dir("ndk/$remoteNdk").asFile.path })
