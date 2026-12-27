@@ -71,7 +71,7 @@ priv struct AdminTunnelResp {
 priv struct HealthResp {
     pub ok: bool = true
     pub app: str = "omarchy-remote"
-    pub version: str = "0.4.0"
+    pub version: str = "0.4.1"
     pub host: str = ""
 }
 

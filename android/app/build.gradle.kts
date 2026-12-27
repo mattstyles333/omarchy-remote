@@ -1,3 +1,4 @@
+import java.util.Properties
 import javax.inject.Inject
 
 plugins {
@@ -7,6 +8,39 @@ plugins {
 
 val bloodVersion = "0.0.25"
 val remoteNdk = "30.0.16248370"
+
+val releaseSigningProps = Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.isFile) {
+        file.inputStream().use { load(it) }
+    }
+    fun fromEnv(key: String, env: String) {
+        val value = System.getenv(env)
+        if (!value.isNullOrBlank()) {
+            setProperty(key, value)
+        }
+    }
+    fromEnv("storeFile", "OMARCHY_REMOTE_STORE_FILE")
+    fromEnv("storePassword", "OMARCHY_REMOTE_STORE_PASSWORD")
+    fromEnv("keyAlias", "OMARCHY_REMOTE_KEY_ALIAS")
+    fromEnv("keyPassword", "OMARCHY_REMOTE_KEY_PASSWORD")
+    if (getProperty("keyAlias").isNullOrBlank()) {
+        setProperty("keyAlias", "omarchy-remote")
+    }
+    if (getProperty("keyPassword").isNullOrBlank() && !getProperty("storePassword").isNullOrBlank()) {
+        setProperty("keyPassword", getProperty("storePassword"))
+    }
+}
+
+val releaseStoreFile: File? = releaseSigningProps.getProperty("storeFile")?.let { path ->
+    val file = File(path)
+    if (file.isAbsolute) file else rootProject.file(path)
+}
+
+val canSignRelease: Boolean =
+    releaseStoreFile?.isFile == true &&
+        !releaseSigningProps.getProperty("storePassword").isNullOrBlank() &&
+        !releaseSigningProps.getProperty("keyPassword").isNullOrBlank()
 
 /** Builds the Blood phone package into an arm64 shared library for the APK. */
 abstract class BloodLibrary @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
@@ -71,9 +105,33 @@ android {
         applicationId = "dev.mattstyles333.omarchyremote"
         minSdk = 31
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.4.0"
+        versionCode = 9
+        versionName = "0.4.1"
         ndk { abiFilters += "arm64-v8a" }
+    }
+
+    signingConfigs {
+        if (canSignRelease) {
+            create("release") {
+                storeFile = releaseStoreFile
+                storePassword = releaseSigningProps.getProperty("storePassword")
+                keyAlias = releaseSigningProps.getProperty("keyAlias")
+                keyPassword = releaseSigningProps.getProperty("keyPassword")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            isShrinkResources = false
+            if (canSignRelease) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
+        debug {
+            isMinifyEnabled = false
+        }
     }
 
     buildFeatures {
@@ -135,4 +193,17 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.zxing.core)
     implementation(libs.play.services.code.scanner)
+}
+
+val releaseSignTasks = setOf(
+    "${project.path}:assembleRelease",
+    "${project.path}:packageRelease",
+    "${project.path}:bundleRelease",
+)
+gradle.taskGraph.whenReady {
+    if (releaseSignTasks.any { hasTask(it) }) {
+        check(canSignRelease) {
+            "Release builds must be signed. Provide android/keystore.properties or set OMARCHY_REMOTE_STORE_FILE, OMARCHY_REMOTE_STORE_PASSWORD, and OMARCHY_REMOTE_KEY_PASSWORD."
+        }
+    }
 }
