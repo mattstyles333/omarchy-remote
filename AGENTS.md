@@ -7,13 +7,13 @@ Standalone Omarchy 4 shell plugin, native Linux Blood daemon (`omarchy-remoted`)
 ## Layout
 - Repo root (`manifest.json`, `Service.qml`, `BarWidget.qml`, `Panel.qml`, `Model.js`, `Qr.js`, `pages/`): Omarchy v4.6.1 plugin (`mattstyles333.remote`).
 - `bin/omarchy-remote-setup`: installs `omarchy-remoted` to `~/.local/bin/omarchy-remoted` and configures `omarchy-remoted.service`.
-- `blood/workspace.blood`: Blood `0.0.25` workspace (`proto`, `kit`, `daemon`, `phone`).
+- `blood/workspace.blood`: Blood `0.0.26` workspace (`proto`, `kit`, `daemon`, `phone`).
 - `blood/proto/`: shared `remote_proto` package (structs, command constructors, JSON codecs, `build_pair_uri`).
 - `blood/kit/`: Blood UI kit (`look`, `parts`, `hold`, `fonts`, `settings_rows`, etc.).
 - `blood/daemon/`: native Linux PC daemon (`omarchy-remoted`).
 - `blood/phone/`: Android Blood UI (`libremote.so`).
 - `android/`: Gradle + Kotlin shell (`dev.mattstyles333.omarchyremote`, OkHttp HTTPS/WSS, Camera2+ZXing QR scanner, `BloodView`).
-- `tools/blood.sh`: wrapper pinning Blood `0.0.25` and `BLOOD_CC`.
+- `tools/blood.sh`: wrapper pinning Blood `0.0.26` and `BLOOD_CC`.
 - `docs/`: `agent-install.md`, `architecture.md`, `macros.md`, `troubleshooting.md`.
 
 ## Fast Checks & Builds
