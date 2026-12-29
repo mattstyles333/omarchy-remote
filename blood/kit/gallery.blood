@@ -113,7 +113,7 @@ priv fn choices<Msg>(mut v: ui.View<Msg>, l: Look, g: Gallery, send: |GalleryMsg
 priv fn forms<Msg>(mut v: ui.View<Msg>, l: Look, g: Gallery, send: |GalleryMsg| -> Msg from {}) {
     v.col("forms", ui.Box { gap: l.gap }) { mut v =>
         let spec = field(mut v, l, false)
-        v.platform_field_with_hint("field", "Ask", "Ask or search", "", ui.FieldSelection {}, 0, false, spec)
+        v.platform_field_with_hint("field", "Ask", "Ask or search", "", ui.doc.Selection {}, 0, false, spec)
         hold_button(mut v, l, "send", if g.sent > 0 { "Sent" } else { "Hold to send" }, 1, g.hold, |step| send(.Hold { step }))
         empty(mut v, l, "empty", "No notes yet", "Hold the button below to say one.")
     }
