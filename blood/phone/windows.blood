@@ -66,7 +66,7 @@ pub fn draw_windows(s: RemoteState, mut v: ui.View<Msg>) {
                 v.grid("macros", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }, [.Fr { n: 1.0 }, .Fr { n: 1.0 }]) { mut v =>
                     for i in 0..host.macros.len() {
                         let m = host.macros[i]
-                        word_key(mut v, look, "m_${m.id}", m.label.clone(), .Quiet, 52.0, .RunMacro { id: m.id.clone() })
+                        word_key(mut v, look, "m_${m.id}", m.label, .Quiet, 52.0, .RunMacro { id: m.id.clone() })
                     }
                 }
             }

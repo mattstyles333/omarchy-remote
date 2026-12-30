@@ -89,7 +89,7 @@ pub fn draw_media(s: RemoteState, mut v: ui.View<Msg>) {
                 word_key(mut v, look, "pull", "Get clipboard", .Quiet, 56.0, .ClipPull, "Copy the PC's clipboard to this phone")
             }
             if (s.clipboard != "") {
-                one_line(mut v, look, "preview", .Meta, s.clipboard.clone(), look.soft, .Center)
+                one_line(mut v, look, "preview", .Meta, s.clipboard, look.soft, .Center)
             }
         }
     }

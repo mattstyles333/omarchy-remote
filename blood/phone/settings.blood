@@ -106,20 +106,11 @@ priv fn draw_pair_fields(s: RemoteState, mut v: ui.View<Msg>) {
     if (!s.manual_open) {
         word_key(mut v, look, "manual", "Type the link and code instead", .Plain, 52.0, .ShowManual)
     } else {
-        let field_bg = ui.Style {
-            bg: .Some(look.ink.with_alpha(0.018))
-            border: .Some(look.ink.with_alpha(0.16))
-            border_w: 1.0
-            radius: look.corner_control
-            color: .Some(look.ink)
-            caret_ink: .Some(look.ink)
-            font: look.font(.Body)
-        }
         v.stack("url_wrap", ui.Box { w: .Fill, h: .Fixed { pt: 56.0 } }) { mut v =>
-            s.fields.declare(mut v, "pair_url", "Link address", field_bg)
+            s.fields.declare(mut v, "pair_url", "Link address", field_bg(look))
         }
         v.stack("code_wrap", ui.Box { w: .Fill, h: .Fixed { pt: 56.0 } }) { mut v =>
-            s.fields.declare(mut v, "pair_code", "Pair code", field_bg)
+            s.fields.declare(mut v, "pair_code", "Pair code", field_bg(look))
         }
         word_key(mut v, look, "pair_go", "Pair", .Quiet, 56.0, .PairManual)
     }
