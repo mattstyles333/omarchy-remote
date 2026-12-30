@@ -36,26 +36,6 @@ pub fn text<Msg>(mut v: ui.View<Msg>, look: Look, key: str, role: Role, words: s
     if role is .Title { v.describe_heading() }
 }
 
-/// Where every page's heading starts, below the status bar.
-pub const HEAD_TOP: f32 = 24.0
-
-/// A page's heading: a box keyed `key`, one finger tall, so that every page's heading stands at one height. The words
-/// are its child "title". The page's own gap goes under it.
-pub fn heading<Msg>(mut v: ui.View<Msg>, look: Look, key: str, role: Role, words: str, tone: Tone = .Ink) {
-    v.col(key, ui.Box { w: .Fill, h: .Hug, min_h: TOUCH, justify: .Center }) { mut v =>
-        text(mut v, look, "title", role, words, tone)
-        v.describe_heading()
-    }
-}
-
-/// Something that will be run: Signal's fixed-width face in every theme, so l, 1, O and 0 differ. It wraps and is
-/// never cut.
-pub fn code<Msg>(mut v: ui.View<Msg>, look: Look, key: str, words: str) {
-    let size = look.pt(look.body.size)
-    let font = ui.Font { line_height: size * 1.45, ..ui.Font.sized(size, SIGNAL_PLAIN) }
-    v.text_box(key, words, .Fill, .Hug, v.style(ui.Style { color: .Some(faded(look, look.ink)), font }))
-}
-
 /// Like `text`, as wide as its words: for a time or a count at the end of a row.
 pub fn text_end<Msg>(mut v: ui.View<Msg>, look: Look, key: str, role: Role, words: str, tone: Tone = .Ink) {
     let st = v.style(ui.Style { color: .Some(faded(look, look.colour(tone))), font: hugged(look, role, .Right) })
@@ -65,18 +45,6 @@ pub fn text_end<Msg>(mut v: ui.View<Msg>, look: Look, key: str, role: Role, word
 /// How far a finger has pushed the part in, 0 to 1. Lifting it turns the spring round with the speed it has.
 priv fn held<Msg>(mut v: ui.View<Msg>, l: Look, id: ui.Id) -> f32 {
     v.spring("press", if !id.is_none() && l.held == id { 1.0 } else { 0.0 }, l.press)
-}
-
-/// The size of a part: smaller while held, and a touch smaller while something else is.
-priv fn give<Msg>(mut v: ui.View<Msg>, l: Look, id: ui.Id, press: f32) -> f32 {
-    let aside = v.spring("give", if !l.held.is_none() && l.held != id { 1.0 } else { 0.0 }, l.press)
-    1.0 - l.press_scale * press - l.give * aside
-}
-
-/// The light a pane catches: strongest along its top edge, following the corners and gone a little way down its sides.
-priv fn rim<Msg>(mut v: ui.View<Msg>, l: Look, corner: f32, ink: ui.Color) {
-    if l.edge_top < 0.01 { return }
-    arc(mut v, corner, ink.scale_alpha(1.2 * l.edge_top))
 }
 
 /// One outline three times, each cut off lower and fainter than the last, so the light runs out down the sides with no
@@ -121,122 +89,9 @@ priv fn pane<Msg>(mut v: ui.View<Msg>, l: Look, corner: f32, h: f32, press: f32,
     arc(mut v, r, l.ink.with_alpha(k * (1.0 - 0.6 * p) * 0.9))
 }
 
-/// A press sends a bright patch of light along the top edge.
-priv fn edge_light<Msg>(mut v: ui.View<Msg>, l: Look, corner: f32, press: f32) {
-    let run = l.sweep * press * (1.0 - press) * 4.0
-    if run < 0.01 { return }
-    let white = l.ink
-    v.stack("light", ui.Box { w: .Fill, h: .Fixed { pt: 1.5 }, pad: pads(corner * 0.8, 0.0) }) { mut v =>
-        v.decorative()
-        let at = 0.06 + 0.88 * ui.clamp01(press)
-        v.grid("run", ui.Box { w: .Fill, h: .Fill }, [.Fr { n: at }, .Fixed { pt: 36.0 }, .Fixed { pt: 36.0 }, .Fr { n: 1.0 - at }]) { mut v =>
-            v.spacer("before", .Fill, .Fill)
-            fade(mut v, "in", white.with_alpha(0.0), white.with_alpha(run), .Fill)
-            fade(mut v, "out", white.with_alpha(run), white.with_alpha(0.0), .Fill)
-            v.spacer("after", .Fill, .Fill)
-        }
-    }
-}
-
 priv fn fade<Msg>(mut v: ui.View<Msg>, key: str, from: ui.Color, to: ui.Color, w: ui.Sizing) {
     let st = v.style(ui.Style { gradient: .Some(ui.Gradient { from, to }) })
     v.rect(key, ui.Box { w, h: .Fill, style: st })
-}
-
-/// The ground to lay under rows and words that stand on the scene without a panel. Its top edge fades in, so the scene
-/// runs into it. Put it first in a stack, behind the page or sheet.
-pub fn veil<Msg>(mut v: ui.View<Msg>, look: Look, key: str) {
-    let whole = look.panel
-    v.col(key, ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        let top = v.style(ui.Style { gradient: .Some(ui.Gradient { from: whole.with_alpha(0.0), to: whole, vertical: true }) })
-        v.rect("top", ui.Box { w: .Fill, h: .Fixed { pt: VEIL_TOP }, style: top })
-        v.rect("rest", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(whole) }) })
-    }
-    v.decorative()
-}
-
-/// How far a veil's fading edge reaches. Start words below it.
-pub const VEIL_TOP: f32 = 56.0
-
-/// The theme's surface.
-@inline
-pub fn panel<Msg>(mut v: ui.View<Msg>, look: Look, key: str, body: |mut ui.View<Msg>| -> ()) {
-    let g = open_panel(mut v, look, key, look.edge, look.edge_w, ui.Insets.all(look.gap + 4.0))
-    body(mut v)
-    close_panel(mut v, look, look.ink, move g)
-}
-
-/// The one panel on a page that needs an answer: a `panel` whose edge, where the
-/// theme has edges, takes the accent.
-@inline
-pub fn ask_panel<Msg>(mut v: ui.View<Msg>, look: Look, key: str, body: |mut ui.View<Msg>| -> ()) {
-    let g = open_panel(mut v, look, key, look.accent.with_alpha(lerp(0.9, 0.30, look.edge_top)), look.edge_w, ui.Insets.all(look.gap + 4.0))
-    body(mut v)
-    close_panel(mut v, look, look.accent, move g)
-}
-
-/// An `ask_panel` around a pressable row that sets its own words in by `x` at the sides and `y` above: that much less
-/// padding here, so the words stand where they would and what is drawn under a press has room around them.
-@inline
-pub fn ask_panel_around<Msg>(mut v: ui.View<Msg>, look: Look, key: str, x: f32, y: f32, body: |mut ui.View<Msg>| -> ()) {
-    let p = look.gap + 4.0
-    let pad = ui.Insets { left: p - x, top: p - y, right: p - x, bottom: p }
-    let g = open_panel(mut v, look, key, look.accent.with_alpha(lerp(0.9, 0.30, look.edge_top)), look.edge_w, pad)
-    body(mut v)
-    close_panel(mut v, look, look.accent, move g)
-}
-
-/// A part that wraps others: the outer group and the one its contents go in.
-struct Pair { outer: ui.Group, inner: ui.Group }
-
-fn open_panel<Msg>(mut v: ui.View<Msg>, look: Look, key: str, edge: ui.Color, edge_w: f32, pad: ui.Insets) -> Pair {
-    let st = v.style(ui.Style {
-        bg: .Some(look.panel)
-        radius: look.corner_panel
-        border_w: edge_w
-        border: .Some(edge)
-        shadow_blur: look.mist
-        shadow_alpha: if look.mist > 0.5 { 0.45 } else { 0.0 }
-    })
-    let outer = v.open_stack(key, ui.Box { style: st })
-    let inner = v.open_col("body", ui.Box { gap: look.gap * 0.75, pad: pad })
-    Pair { outer: move outer, inner: move inner }
-}
-
-fn close_panel<Msg>(mut v: ui.View<Msg>, look: Look, light: ui.Color, move g: Pair) {
-    let Pair { outer, inner } = move g
-    v.end(move inner)
-    rim(mut v, look, look.corner_panel, light)
-    v.end(move outer)
-}
-
-/// A whole row that can be pressed. `label` is all a screen reader says, so put everything the row shows in it; `body`
-/// draws what is seen, left to right.
-@inline
-pub fn row<Msg>(mut v: ui.View<Msg>, look: Look, key: str, label: str, move msg: Msg, body: |mut ui.View<Msg>| -> ()) {
-    let g = open_row_part(mut v, look, key, label, move msg)
-    body(mut v)
-    close_row_part(mut v, move g)
-}
-
-fn open_row_part<Msg>(mut v: ui.View<Msg>, look: Look, key: str, label: str, move msg: Msg) -> Pair {
-    let id = hit_id(v, key)
-    let tall = TOUCH + 8.0
-    let outer = v.open_stack(key, ui.Box { min_h: tall })
-    let press = held(mut v, look, id)
-    let size = give(mut v, look, id, press * 0.5)
-    press_target(mut v, look, label, press, look.corner_control, move msg)
-    let inner = v.open_row("body", ui.Box {
-        min_h: tall, gap: look.gap, align: .Center, pad: pads(0.0, 8.0), style: v.style(ui.Style { scale: size })
-    })
-    v.decorative()
-    Pair { outer: move outer, inner: move inner }
-}
-
-fn close_row_part<Msg>(mut v: ui.View<Msg>, move g: Pair) {
-    let Pair { outer, inner } = move g
-    v.end(move inner)
-    v.end(move outer)
 }
 
 /// The invisible button under a row or a tab, with a faint wash while it is held.
@@ -326,128 +181,6 @@ priv fn fill_of(l: Look, weight: Weight, press: f32) -> Fill {
     }
 }
 
-/// The seen half of a button: its shape and its words in the middle. `press_target` under it takes the finger.
-priv fn face<Msg>(mut v: ui.View<Msg>, l: Look, id: ui.Id, label: str, role: Role, f: Fill, box: ui.Box) {
-    let h = control_h(l, role)
-    let press = held(mut v, l, id)
-    let shape = v.style(ui.Style {
-        bg: .Some(f.bg)
-        border_w: f.edge_w
-        border: .Some(f.edge)
-        radius: l.corner_control
-        scale: give(mut v, l, id, press)
-        focus_for: id
-    })
-    v.stack("face", ui.Box { h: .Hug, min_h: h, style: shape, ..box }) { mut v =>
-        // Sized by its words, it must be drawn as they are measured, or they are cut: see `hugged`.
-        let drawn = if box.w is .Hug { hugged(l, role, .Center) } else { l.font(role, .Center) }
-        let words = ui.Style { color: .Some(f.ink.scale_alpha(f.words)), font: ui.Font { face: l.title.face, ..drawn } }
-        v.row("middle", ui.Box { w: box.w, h: .Hug, min_h: h, align: .Center, pad: pads(if box.w is .Hug { 16.0 } else { 6.0 }, 10.0) }) { mut v =>
-            v.text_box("label", label, box.w, .Hug, v.style(words))
-        }
-        pane(mut v, l, l.corner_control, h, press)
-        edge_light(mut v, l, l.corner_control, press)
-    }
-    v.decorative()
-}
-
-/// A button. Its words are its screen reader name.
-pub fn button<Msg>(mut v: ui.View<Msg>, look: Look, key: str, label: str, weight: Weight, move msg: Msg, w: ui.Sizing = .Fill) {
-    let id = hit_id(v, key)
-    v.stack(key, ui.Box { w, h: .Hug, min_h: control_h(look, .Body) }) { mut v =>
-        press_target(mut v, look, label, 0.0, look.corner_control, move msg)
-        let press = held(mut v, look, id)
-        face(mut v, look, id, label, .Body, fill_of(look, weight, press), ui.Box { w })
-    }
-}
-
-/// A small choice that is on or off, such as a filter.
-pub fn chip<Msg>(mut v: ui.View<Msg>, look: Look, key: str, label: str, on: bool, move msg: Msg) {
-    let id = hit_id(v, key)
-    v.stack(key, ui.Box { w: .Hug, h: .Hug, min_h: control_h(look, .Meta), min_w: TOUCH }) { mut v =>
-        press_target(mut v, look, label, 0.0, look.corner_control, move msg)
-        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-        let press = held(mut v, look, id)
-        let lit = ui.clamp01(v.spring("on", if on { 1.0 } else { 0.0 }, look.r#move))
-        let quiet = fill_of(look, .Quiet, press)
-        let f = Fill {
-            bg: ui.Color.mix_srgb(quiet.bg, look.ink, lit), ink: ui.Color.mix_srgb(look.ink, look.ground, lit)
-            edge: quiet.edge, edge_w: quiet.edge_w, words: quiet.words
-        }
-        face(mut v, look, id, label, .Meta, f, ui.Box { w: .Hug, min_w: TOUCH })
-    }
-}
-
-/// Equal tabs with one mark that slides between them. It can be sent back half way.
-pub fn tabs<Msg>(mut v: ui.View<Msg>, look: Look, key: str, labels: [str], active: u64, pick: |u64| -> Msg from {}) {
-    let n = labels.len()
-    if n == 0 { return }
-    let h = control_h(look, .Meta)
-    let st = v.style(ui.Style {
-        bg: .Some(look.ink.with_alpha(quiet_wash(look) * 0.4 * (1.0 - look.underline))), radius: look.corner_control
-        border_w: look.edge_w * look.edge_top, border: .Some(look.ink.with_alpha(0.05 * look.edge_top))
-    })
-    v.stack(key, ui.Box { h: .Fixed { pt: h }, style: st }) { mut v =>
-        let last = (n - 1).to_f32()
-        let at = std.num.clamp(v.spring("at", std.num.min<u64>(active, n - 1).to_f32(), look.r#move), 0.0, last)
-        v.grid("mark", ui.Box { w: .Fill, h: .Fill }, [.Fr { n: at }, .Fr { n: 1.0 }, .Fr { n: last - at }]) { mut v =>
-            v.decorative()
-            v.spacer("before", .Fill, .Fill)
-            // A filled shape and a line under it: a theme shows one, a theme change fades between them.
-            v.stack("slot", ui.Box { w: .Fill, h: .Fixed { pt: h } }) { mut v =>
-                let corner = std.num.max<f32>(look.corner_control - 4.0, 0.0)
-                let chosen = 1.0 - look.underline
-                let filled = v.style(ui.Style {
-                    bg: .Some(look.ink.with_alpha(quiet_wash(look) * 1.1 * chosen)), radius: corner
-                    border_w: look.edge_w * look.edge_top, border: .Some(look.ink.with_alpha(edge_ink(look) * chosen))
-                })
-                v.col("filled", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(4.0) }) { mut v =>
-                    v.stack("glass", ui.Box { w: .Fill, h: .Fixed { pt: h - 8.0 } }) { mut v =>
-                        v.rect("shape", ui.Box { w: .Fill, h: .Fixed { pt: h - 8.0 }, style: filled })
-                        pane(mut v, look, corner, h - 8.0, 0.0, chosen)
-                    }
-                }
-                let line = v.style(ui.Style { bg: .Some(look.ink.with_alpha(look.underline)) })
-                v.col("line", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { top: h - 2.0 } }) { mut v =>
-                    v.rect("shape", ui.Box { w: .Fill, h: .Fixed { pt: 2.0 }, style: line })
-                }
-            }
-            v.spacer("after", .Fill, .Fill)
-        }
-        v.row("items", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            for i in 0..n {
-                let on = i == active
-                v.stack_ix(i, ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                    let id = v.scope_id().child("hit")
-                    press_target(mut v, look, labels[i], held(mut v, look, id), look.corner_control, pick(i))
-                    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-                    v.row("middle", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
-                        let words = text_style(mut v, look, .Meta, if on { look.ink } else { look.soft }, .Center)
-                        v.text_box("label", labels[i], .Fill, .Hug, words)
-                    }
-                    v.decorative()
-                }
-            }
-        }
-    }
-}
-
-/// A setting that is on or off, as wide as its page. The whole row is the target.
-pub fn switch<Msg>(mut v: ui.View<Msg>, look: Look, key: str, label: str, on: bool, move msg: Msg) {
-    let id = hit_id(v, key)
-    v.stack(key, ui.Box { min_h: TOUCH + 8.0 }) { mut v =>
-        let press = held(mut v, look, id)
-        let at = v.spring("on", if on { 1.0 } else { 0.0 }, look.r#move)
-        press_target(mut v, look, label, press, look.corner_control, move msg)
-        v.describe_switch(on)
-        v.row("body", ui.Box { min_h: TOUCH + 8.0, gap: look.gap, align: .Center, pad: pads(0.0, 8.0) }) { mut v =>
-            v.decorative()
-            text(mut v, look, "label", .Body, label)
-            track(mut v, look, at, press)
-        }
-    }
-}
-
 /// The track and thumb of a switch, `at` of the way on.
 fn track<Msg>(mut v: ui.View<Msg>, look: Look, at: f32, press: f32) {
     let tall: f32 = 28.0
@@ -515,34 +248,6 @@ priv fn step<Msg>(mut v: ui.View<Msg>, l: Look, key: str, label: str, plus: bool
     }
 }
 
-/// Something is working: a light in the `live` colour runs along a line. It never claims how much is done. `label` is
-/// what a screen reader says.
-pub fn progress<Msg>(mut v: ui.View<Msg>, look: Look, key: str, label: str) {
-    let w = v.vp().w
-    let h: f32 = 4.0
-    v.stack(key, ui.Box { h: .Fixed { pt: h }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-        // Unseen words: a screen reader reads text, but may pass over a drawing's description.
-        v.text_box("name", label, .Fill, .Fill, v.style(ui.Style { color: .Some(ui.Color.clear()), font: ui.Font.sized(1.0, look.body.face) }))
-        let live = look.live
-        let dots = look.dots
-        let calm = look.calm
-        v.canvas("line", ui.Size { w, h }) { mut c, _ =>
-            let a = ui.canvas.Pt.new(0.0, h * 0.5)
-            let b = ui.canvas.Pt.new(w, h * 0.5)
-            // In points of light the line underneath is dotted; in the others it is whole.
-            let period: f32 = 7.0
-            let bed = ui.canvas.StrokeStyle { width: 1.6, ink: live.with_alpha(if calm { 0.9 } else { 0.30 }) }
-            c.line(a, b, if dots > 0.5 { ui.canvas.StrokeStyle { dash_period: period, dash_duty: 0.24, caps: ui.CAP_DASH, ..bed } } else { bed })
-            if !calm {
-                c.line(a, b, ui.canvas.StrokeStyle {
-                    width: 2.4, ink: live, s0: 0.0, s1: 0.30, tail_feather_px: 90.0, drift: .Slide { period_ns: 1900000000 }
-                })
-            }
-        }
-        v.decorative()
-    }
-}
-
 /// Nothing here yet: one line saying so, and one saying what will fill it.
 pub fn empty<Msg>(mut v: ui.View<Msg>, look: Look, key: str, title: str, line: str) {
     v.col(key, ui.Box { gap: 6.0, align: .Center, pad: pads(look.page_pad, look.gap * 2.0) }) { mut v =>
@@ -553,65 +258,4 @@ pub fn empty<Msg>(mut v: ui.View<Msg>, look: Look, key: str, title: str, line: s
     }
 }
 
-/// The look of a text field, for `View.platform_field` and its relatives. `open` is true while it has the
-/// keyboard; `lines` is how many it shows.
-pub fn field<Msg>(mut v: ui.View<Msg>, look: Look, open: bool, lines: f32 = 1.0) -> ui.FieldSpec {
-    let edge = if open { look.ink } else { look.ink.with_alpha(edge_ink(look)) }
-    let fill = look.ink.with_alpha(quiet_wash(look) * if open { 1.6 } else { 1.0 })
-    // A clear field has its light inside the bottom edge. It can hold nothing, so the light is its own fill.
-    let inner: Option<ui.Gradient> = if look.edge_top < 0.01 {
-        .None
-    } else {
-        .Some(ui.Gradient { from: fill, to: look.ink.with_alpha(fill.a + 0.009 * look.edge_top), vertical: true })
-    }
-    let st = v.style(ui.Style {
-        bg: .Some(fill)
-        gradient: inner
-        border_w: if open { 1.5 } else { look.edge_w }
-        border: .Some(edge)
-        radius: look.corner_control
-        pad: pads(16.0, if lines > 1.0 { 14.0 } else { 0.0 })
-        color: .Some(faded(look, look.ink))
-        caret_ink: .Some(look.ink)
-        font: look.font(.Body)
-    })
-    let more = std.num.max<f32>(lines - 1.0, 0.0) * look.pt(look.body.size) * look.body.line
-    ui.FieldSpec { w: .Fill, h: .Fixed { pt: control_h(look, .Body) + more }, style: st }
-}
 
-/// The most arrivals that wait their turn. Later ones come with the last of these.
-priv const ORDERED: f32 = 8.0
-
-/// Something arriving in its turn. `i` counts from the top, and `open` is the screen's own spring or drag, 0 to 1, so an
-/// arrival can be caught and sent back with the page. Use `look.enter` and `look.exit` for that spring.
-@inline
-pub fn enter<Msg>(mut v: ui.View<Msg>, look: Look, key: str, i: u64, open: f32, body: |mut ui.View<Msg>| -> ()) {
-    let g = open_arrival(mut v, look, key, i, open)
-    body(mut v)
-    v.end(move g)
-}
-
-fn open_arrival<Msg>(mut v: ui.View<Msg>, look: Look, key: str, i: u64, open: f32) -> ui.Group {
-    let t = arrival(look, i, open)
-    let shown = ui.clamp01(t)
-    let st = v.style(ui.Style {
-        opacity: if look.calm { ui.clamp01(open) } else { shown }
-        scale: if look.calm { 1.0 } else { 1.0 - look.grow * (1.0 - t) }
-    })
-    let down = if look.calm { 0.0 } else { look.rise * (1.0 - shown) }
-    v.open_col(key, ui.Box { pad: ui.Insets { top: down }, style: st })
-}
-
-/// Where arrival `i` is, given how far the screen has opened. Past 1 while a spring overshoots.
-@budget(max_heap_allocs: 0)
-pub fn arrival(look: Look, i: u64, open: f32) -> f32 {
-    let row = i.to_f32()
-    let turn = std.num.min<f32>(lerp(row, std.f32.abs(row - look.origin), look.from_touch), ORDERED)
-    // The share of the whole move that is waiting, from the theme's own stagger and speed.
-    let wait = look.stagger_ms * ORDERED
-    let each = std.num.max<f32>(look.enter.enter.duration * 1000.0, 1.0)
-    let start = look.stagger_ms * turn / (wait + each)
-    let long = each / (wait + each)
-    if open > 1.0 { return 1.0 + (open - 1.0) }
-    ui.clamp01((open - start) / long)
-}
