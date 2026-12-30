@@ -39,10 +39,6 @@ pub fn RemoteCommand.text(t: str) -> RemoteCommand {
     RemoteCommand { op: "text", text: t.clone() }
 }
 
-pub fn RemoteCommand.vol_delta(d: i32) -> RemoteCommand {
-    RemoteCommand { op: "vol_delta", delta: d }
-}
-
 pub fn RemoteCommand.vol_set(v: i32) -> RemoteCommand {
     RemoteCommand { op: "vol_set", val: v }
 }
@@ -53,10 +49,6 @@ pub fn RemoteCommand.vol_mute() -> RemoteCommand {
 
 pub fn RemoteCommand.media(a: str) -> RemoteCommand {
     RemoteCommand { op: "media", action: a.clone() }
-}
-
-pub fn RemoteCommand.bright_delta(d: i32) -> RemoteCommand {
-    RemoteCommand { op: "bright_delta", delta: d }
 }
 
 pub fn RemoteCommand.bright_set(v: i32) -> RemoteCommand {
@@ -87,28 +79,12 @@ pub fn RemoteCommand.win_fullscreen() -> RemoteCommand {
     RemoteCommand { op: "win_fullscreen" }
 }
 
-pub fn RemoteCommand.clip_set(t: str) -> RemoteCommand {
-    RemoteCommand { op: "clip_set", text: t.clone() }
-}
-
-pub fn RemoteCommand.clip_get() -> RemoteCommand {
-    RemoteCommand { op: "clip_get" }
-}
-
 pub fn RemoteCommand.power(a: str) -> RemoteCommand {
     RemoteCommand { op: "power", action: a.clone() }
 }
 
 pub fn RemoteCommand.macro(id: str) -> RemoteCommand {
     RemoteCommand { op: "macro", id: id.clone() }
-}
-
-pub fn RemoteCommand.refresh() -> RemoteCommand {
-    RemoteCommand { op: "refresh" }
-}
-
-pub fn RemoteCommand.ping(ts: i64) -> RemoteCommand {
-    RemoteCommand { op: "ping", ts: ts }
 }
 
 /// Summary of one Hyprland workspace.
@@ -257,52 +233,20 @@ pub struct BridgeCommand {
     pub kind: str = ""
 }
 
-pub fn encode_command(v: RemoteCommand) -> str {
-    std.json.encode(v)
-}
-
-pub fn decode_command(s: str) -> RemoteCommand fails { std.json.Bad } {
-    std.json.decode(s)?
-}
-
 pub fn encode_state(v: HostState) -> str {
     std.json.encode(v)
-}
-
-pub fn decode_state(s: str) -> HostState fails { std.json.Bad } {
-    std.json.decode(s)?
 }
 
 pub fn encode_event(v: ServerEvent) -> str {
     std.json.encode(v)
 }
 
-pub fn decode_event(s: str) -> ServerEvent fails { std.json.Bad } {
-    std.json.decode(s)?
-}
-
-pub fn encode_pair_req(v: PairRequest) -> str {
-    std.json.encode(v)
-}
-
-pub fn decode_pair_req(s: str) -> PairRequest fails { std.json.Bad } {
-    std.json.decode(s)?
-}
-
 pub fn encode_pair_resp(v: PairResponse) -> str {
     std.json.encode(v)
 }
 
-pub fn decode_pair_resp(s: str) -> PairResponse fails { std.json.Bad } {
-    std.json.decode(s)?
-}
-
 pub fn encode_cmd_resp(v: CmdResponse) -> str {
     std.json.encode(v)
-}
-
-pub fn decode_cmd_resp(s: str) -> CmdResponse fails { std.json.Bad } {
-    std.json.decode(s)?
 }
 
 fn is_unreserved(b: u8) -> bool {

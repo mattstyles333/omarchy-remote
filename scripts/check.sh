@@ -62,3 +62,10 @@ if command -v node >/dev/null 2>&1; then
     console.log("  [ok] Qr.js v" + qr.version + " (" + qr.size + "x" + qr.size + ", mask " + qr.mask + ", " + dark + " dark modules)");
   '
 fi
+
+if command -v bandage >/dev/null 2>&1; then
+  echo "==> Running bandage"
+  (cd blood && bandage --fail-on warn .)
+else
+  echo "==> Skipping bandage (not on PATH)"
+fi

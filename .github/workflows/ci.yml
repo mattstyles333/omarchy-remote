@@ -25,3 +25,17 @@ jobs:
 
       - name: Run repo checks
         run: ./scripts/check.sh
+
+  bandage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install bandage (v0.3.0, SHA-256 verified)
+        run: |
+          curl -fsSL https://github.com/anveld-dev/bandage/releases/download/v0.3.0/bandage-linux-x86_64.tar.gz -o /tmp/bandage.tar.gz
+          echo "4636d90674c002607208c80a74270d73a7b91409bac55cf9865ee30db2a3e6b3  /tmp/bandage.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/bandage.tar.gz -C /usr/local/bin bandage
+
+      - name: Run bandage
+        run: cd blood && bandage --version && bandage --fail-on warn . && bandage lint .

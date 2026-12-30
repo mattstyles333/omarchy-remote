@@ -15,17 +15,8 @@ pub fn draw_keys(s: RemoteState, mut v: ui.View<Msg>) {
     let look = s.look
     v.scroll("keys_scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.col("keys", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets { left: 16.0, top: 4.0, right: 16.0, bottom: 12.0 } }) { mut v =>
-            let field_bg = ui.Style {
-                bg: .Some(look.ink.with_alpha(0.018))
-                border: .Some(look.ink.with_alpha(0.16))
-                border_w: 1.0
-                radius: look.corner_control
-                color: .Some(look.ink)
-                caret_ink: .Some(look.ink)
-                font: look.font(.Body)
-            }
             v.stack("type_wrap", ui.Box { w: .Fill, h: .Fixed { pt: std.num.max<f32>(56.0, look.pt(look.body.size) * 3.0) } }) { mut v =>
-                s.fields.declare(mut v, "type_bar", "Text to send to the PC", field_bg)
+                s.fields.declare(mut v, "type_bar", "Text to send to the PC", field_bg(look))
             }
             key_row(mut v, "send_row", 2u64) { mut v =>
                 word_key(mut v, look, "send", "Send", .Filled, 58.0, .SendText { enter: false })

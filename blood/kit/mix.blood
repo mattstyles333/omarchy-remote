@@ -17,7 +17,6 @@ pub fn Look.mix(a: Look, b: Look, t: f32) -> Look {
     l.corner_control = lerp(a.corner_control, b.corner_control, u)
     l.gap = lerp(a.gap, b.gap, u)
     l.page_pad = lerp(a.page_pad, b.page_pad, u)
-    l.display = mix_type(a.display, b.display, u)
     l.title = mix_type(a.title, b.title, u)
     l.body = mix_type(a.body, b.body, u)
     l.meta = mix_type(a.meta, b.meta, u)

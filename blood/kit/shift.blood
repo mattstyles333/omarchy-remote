@@ -6,10 +6,8 @@ pub const SHIFT_MS: f32 = 900.0
 priv const CALM_MS: f32 = 150.0
 /// How long the change takes to reach the far side of the screen. Each part then has the rest of the time.
 priv const REACH_MS: f32 = 340.0
-/// The distance, in points, it reaches in that time.
-priv const FAR: f32 = 900.0
 
-/// Keep one beside the app's state. `go` starts a change, `look` is the look now, `look_at` the look at a place.
+/// Keep one beside the app's state. `go` starts a change and `look` is the look now.
 @derive(Copy)
 pub struct Shift {
     /// What it was: `under` moved `under_ms` of the way to `from`, kept so a change of mind half way doesn't jump.
@@ -73,35 +71,13 @@ pub fn Shift.go(mut s: Shift, theme: Theme, hour: f32, x: f32, y: f32, now_ns: u
     true
 }
 
-/// Follows the hour at rest. Call it when the minute changes.
-pub fn Shift.hour(mut s: Shift, hour: f32, now_ns: u64) {
-    if s.moving(now_ns) { return }
-    let l = Look.of(s.theme, hour)
-    s.under = l
-    s.from = l
-    s.to = l
-    s.start_ns = 0
-}
-
 /// Still changing, so the app must draw the next frame too.
 @budget(max_heap_allocs: 0)
 pub fn Shift.moving(s: Shift, now_ns: u64) -> bool { s.start_ns != 0 && s.gone_ms(now_ns) < s.total() }
 
-/// How far the change has come as a whole, 0 to 1, for a scene that changes with it.
-@budget(max_heap_allocs: 0)
-pub fn Shift.amount(s: Shift, now_ns: u64) -> f32 {
-    if s.start_ns == 0 { 1.0 } else { ease(s.gone_ms(now_ns) / s.total()) }
-}
-
-/// The look for a whole screen, page or panel. `look_at` is better where the place is known.
+/// The look for a whole screen, page or panel.
 @budget(max_heap_allocs: 0)
 pub fn Shift.look(s: Shift, now_ns: u64) -> Look { s.at(now_ns, REACH_MS * 0.5, REACH_MS * 0.5) }
-
-/// The look at `x`, `y` in the window. Near the finger it changes first, so rows given their own look turn in order.
-@budget(max_heap_allocs: 0)
-pub fn Shift.look_at(s: Shift, now_ns: u64, x: f32, y: f32) -> Look {
-    s.at(now_ns, delay(x - s.x, y - s.y), delay(x - s.under_x, y - s.under_y))
-}
 
 @budget(max_heap_allocs: 0)
 priv fn Shift.at(s: Shift, now_ns: u64, wait: f32, under_wait: f32) -> Look {
@@ -121,9 +97,6 @@ priv fn Shift.total(s: Shift) -> f32 { if s.calm { CALM_MS } else { SHIFT_MS } }
 priv fn Shift.gone_ms(s: Shift, now_ns: u64) -> f32 {
     std.num.min<f32>(now_ns.saturating_sub(s.start_ns).to_f32() / 1000000.0, s.total())
 }
-
-@budget(max_heap_allocs: 0)
-priv fn delay(dx: f32, dy: f32) -> f32 { ui.clamp01(std.f32.sqrt(dx * dx + dy * dy) / FAR) * REACH_MS }
 
 @budget(max_heap_allocs: 0)
 priv fn local(gone: f32, wait: f32) -> f32 { ease((gone - wait) / (SHIFT_MS - REACH_MS)) }

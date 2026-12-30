@@ -1,0 +1,35 @@
+# Settings for bandage. Everything is optional; only non-defaults and repo rules live here.
+
+# Full names called from outside the workspace: the daemon entry and the Android JNI/C-ABI exports.
+entry = [
+  "remote_daemon.main",
+  "remote_ui.load",
+  "remote_ui.jni_on_load",
+  "remote_ui.open",
+  "remote_ui.close",
+  "remote_ui.event",
+  "remote_ui.snapshot",
+  "remote_ui.reader",
+  "remote_ui.editor",
+]
+
+[rules]
+missing-suppression-reason = "warn"
+stale-suppression = "warn"
+
+# Package DAG: proto -> daemon, phone; phone -> kit (never the reverse); kit is leaf UI.
+[[boundary]]
+from = "remote_proto"
+deny = ["kit", "remote_daemon", "remote_ui"]
+
+[[boundary]]
+from = "kit"
+deny = ["remote_proto", "remote_daemon", "remote_ui"]
+
+[[boundary]]
+from = "remote_daemon"
+deny = ["kit", "remote_ui"]
+
+[[boundary]]
+from = "remote_ui"
+deny = ["remote_daemon"]
