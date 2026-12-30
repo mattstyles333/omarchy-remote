@@ -23,7 +23,7 @@ Standalone Omarchy 4 shell plugin, native Linux Blood daemon (`omarchy-remoted`)
   - Trace a symbol before deleting: `cd blood && bandage trace --cut <sym>`
   - Preview lint autofixes: `cd blood && bandage lint --fix --dry-run .`
   - `blood/bandage.toml` declares the daemon entry, Android JNI/C-ABI exports, package boundaries, and suppression warnings; keep `blood check .` and `blood lint .` as the compiler checks.
-- Pre-push hooks: `.pre-commit-config.yaml` runs `bandage`, `blood check` + `blood lint`, and `./scripts/check.sh` via `prek`.
+- Pre-push hooks: `.pre-commit-config.yaml` runs `bandage`, `blood check` + `blood lint`, and `./scripts/check.sh` via `prek`. Install once per clone: `prek install --hook-type pre-push --allow-missing-config` (add `--scope repo` on Git < 2.54 or inside a worktree).
 - Daemon build: `cd blood && ../tools/blood.sh build remote_daemon.main -o ../build/omarchy-remoted`
 - Android UI build: `cd blood && ../tools/blood.sh build remote_ui.load --emit cdylib --target android-arm64`
 - Do not commit `.blood/`, `build/`, `*.apk`, or `*.so`.

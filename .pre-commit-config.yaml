@@ -9,13 +9,13 @@ repos:
         name: bandage
         entry: bash -c 'cd blood && bandage --fail-on warn .'
         language: system
-        files: '^blood/.*(\.blood|\.🩸|package\.blood|workspace\.blood|bandage\.toml|blood-lint\.json)$'
+        always_run: true
         pass_filenames: false
       - id: blood-check-lint
         name: blood check & lint
         entry: bash -c 'cd blood && ../tools/blood.sh check . && ../tools/blood.sh lint .'
         language: system
-        files: '^blood/'
+        always_run: true
         pass_filenames: false
       - id: repo-check
         name: repo check
