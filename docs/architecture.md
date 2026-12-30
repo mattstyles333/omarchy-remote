@@ -13,7 +13,7 @@ Omarchy Remote connects an Android phone to an Omarchy 4 Linux PC over HTTPS/WSS
 | `blood/daemon/` | Native Linux PC daemon (`omarchy-remoted`) |
 | `blood/phone/` | Android Blood UI (`libremote.so`) |
 | `android/` | Kotlin + Gradle shell (`dev.mattstyles333.omarchyremote`) |
-| `tools/blood.sh` | Wrapper pinning Blood `0.0.26` and `BLOOD_CC` |
+| `tools/blood.sh` | Wrapper pinning Blood `0.0.28` and `BLOOD_CC` |
 
 ## Dual-Port OpenTunnel Trust Boundary
 
