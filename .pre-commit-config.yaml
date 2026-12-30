@@ -1,0 +1,25 @@
+# Fast checks run at git push through prek (pre-push), additive to Blood's own checks.
+default_install_hook_types: [pre-push]
+default_stages: [pre-push]
+
+repos:
+  - repo: local
+    hooks:
+      - id: bandage
+        name: bandage
+        entry: bash -c 'cd blood && bandage --fail-on warn .'
+        language: system
+        files: '^blood/.*(\.blood|\.🩸|package\.blood|workspace\.blood|bandage\.toml|blood-lint\.json)$'
+        pass_filenames: false
+      - id: blood-check-lint
+        name: blood check & lint
+        entry: bash -c 'cd blood && ../tools/blood.sh check . && ../tools/blood.sh lint .'
+        language: system
+        files: '^blood/'
+        pass_filenames: false
+      - id: repo-check
+        name: repo check
+        entry: ./scripts/check.sh
+        language: system
+        files: '(\.qml$|\.js$|\.sh$|^manifest\.json$|^bin/omarchy-remote-setup$)'
+        pass_filenames: false
