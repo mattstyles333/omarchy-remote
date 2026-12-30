@@ -4,15 +4,6 @@ namespace remote_ui
 @derive(Copy, Eq)
 pub enum Tab { Trackpad, Keys, Media, Windows }
 
-pub fn Tab.index(t: Tab) -> u64 {
-    match t {
-        .Trackpad => 0u64
-        .Keys => 1u64
-        .Media => 2u64
-        .Windows => 3u64
-    }
-}
-
 pub fn Tab.from_index(i: u64) -> Tab {
     match i {
         1u64 => .Keys
@@ -267,4 +258,17 @@ pub fn RemoteState.can_go_back(s: RemoteState) -> bool { s.adding_pc || s.switch
 
 pub fn pad_surface_id() -> ui.Id {
     ui.key("remote").child("shell").child("body").child("trackpad").child("pad_surface")
+}
+
+/// The background and border shared by text-entry fields.
+pub fn field_bg(look: kit.Look) -> ui.Style {
+    ui.Style {
+        bg: .Some(look.ink.with_alpha(0.018))
+        border: .Some(look.ink.with_alpha(0.16))
+        border_w: 1.0
+        radius: look.corner_control
+        color: .Some(look.ink)
+        caret_ink: .Some(look.ink)
+        font: look.font(.Body)
+    }
 }

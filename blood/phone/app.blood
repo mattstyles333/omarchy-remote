@@ -125,102 +125,10 @@ priv fn App.field(app: App) -> Option<(u64, ui.Id)> {
 }
 
 priv fn App.take(mut app: App, handle: u64, ev: ui.engine.HostEvent, data: [u8]) needs { Host, ui.WindowHost } {
-    if (ev.kind == ui.android.EV_EXTERNAL) {
-        app.hear(ev.a, data, ev.t_ns)
-        return
-    }
-    if (ev.kind == ui.android.EV_EDGES) {
-        if (ui.android.Edges.decode(data) is .Some(e)) {
-            app.state.top = std.num.max<f32>(e.status.top, e.cutout.top)
-            app.state.bottom = std.num.max<f32>(e.navigation.bottom, e.cutout.bottom)
-            app.state.keyboard_h = std.num.max<f32>(0.0, e.ime.bottom - e.navigation.bottom)
-            app.surface.inner.window.invalidate()
-        }
-        return
-    }
-    if (ev.kind == ui.android.EV_IME) {
-        app.state.keyboard_h = std.num.max<f32>(0.0, ev.a.to_f32() / 16.0)
-        app.surface.inner.window.invalidate()
-        return
-    }
-    if (ev.kind == ui.android.EV_TEXT_SCALE) {
-        app.state.look.text_sizes(data)
-        app.state.fields.dress(app.state.look)
-        app.surface.inner.window.invalidate()
-        return
-    }
-    if (ev.kind == ui.android.EV_ACCESS) {
-        app.reading = app.surface.reader_enabled(ev)
-        if (!app.reading) {
-            app.reader.clear()
-        } else if (ev.b == 0) {
-            app.reader = app.surface.project_reader([])
-        }
-        return
-    }
-    if (ev.kind == ui.android.EV_EDIT || ev.kind == ui.android.EV_EDITOR_HEIGHT || ev.kind == ui.android.EV_SUBMIT) {
-        app.typed(ev, data)
-        return
-    }
-
-    if (ev.kind == KEY_EVENT && ev.a == KEY_BACK && app.state.can_go_back()) {
-        if (app.state.adding_pc) {
-            app.state.adding_pc = false
-            app.state.manual_open = false
-            app.state.out.send_raw(bridge_action_json("clear_pair_error"))
-        } else if (app.state.switcher_open) {
-            app.state.switcher_open = false
-        } else if (app.state.settings_open) {
-            app.state.settings_open = false
-            app.state.remove_ask = ""
-        }
-        app.backed = true
-        app.surface.inner.window.invalidate()
-        return
-    }
-
-    if (ev.kind == ui.engine.EV_DOWN && app.state.tab == .Trackpad && !app.state.modal_open()) {
-        let x = ev.a.to_f32() / 16.0
-        let y = ev.b.to_f32() / 16.0
-        if (app.surface.inner.window.rect_of(pad_surface_id()) is .Some(r)) {
-            if (r.contains(x, y)) {
-                if (app.state.pad.active) {
-                    app.state.pad.cancel(mut app.state.out)
-                }
-                app.state.pad.down(x, y, ev.t_ns)
-                app.surface.inner.window.invalidate()
-                return
-            }
-        }
-    }
-    if (ev.kind == ui.engine.EV_DOWN) {
-        app.state.last_tap_x = ev.a.to_f32() / 16.0
-        app.state.last_tap_y = ev.b.to_f32() / 16.0
-    }
-
-    // A moving finger sends and redraws nothing (except hiding the first-use hint).
-    if (ev.kind == ui.engine.EV_MOVE && app.state.pad.active) {
-        let was_used = app.state.pad.used
-        let sens = app.state.prefs.sensitivity.to_f32()
-        app.state.pad.moved_to(ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0, ev.t_ns, sens, mut app.state.out)
-        if (!was_used && app.state.pad.used) {
-            app.surface.inner.window.invalidate()
-        }
-        return
-    }
-
-    if (ev.kind == ui.engine.EV_UP && app.state.pad.active) {
-        let sens = app.state.prefs.sensitivity.to_f32()
-        app.state.pad.moved_to(ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0, ev.t_ns, sens, mut app.state.out)
-        app.state.pad.up(ev.kind, ev.t_ns, app.state.prefs.haptics, mut app.state.out)
-        app.surface.inner.window.invalidate()
-        return
-    }
-
-    if ((ev.kind == ui.engine.EV_BLUR || ev.kind == ui.engine.EV_SCROLL || ev.kind == ui.engine.EV_RESIZE) && app.state.pad.active) {
-        app.state.pad.cancel(mut app.state.out)
-        app.surface.inner.window.invalidate()
-    }
+    if (app.take_bridge(ev, data)) { return }
+    if (app.take_platform(ev, data)) { return }
+    if (app.take_back(ev)) { return }
+    if (app.take_pad(ev)) { return }
 
     if (ev.kind == ui.engine.EV_TICK) {
         app.tick(handle, ev)
@@ -240,86 +148,212 @@ priv fn App.take(mut app: App, handle: u64, ev: ui.engine.HostEvent, data: [u8])
     }
 }
 
-priv fn App.hear(mut app: App, code: i32, data: [u8], now_ns: u64) {
-    let raw = try { std.text.from_utf8_slice(data)? } catch { _ => return }
-    if (code == SLICE_CONN) {
-        let conn = try { std.json.decode<remote_proto.ConnStatus>(raw)? } catch { _ => return }
-        let was_paired = app.state.conn.paired
-        let was_pair_busy = app.state.conn.pair_busy
-        let prev_id = app.state.conn.active_id.clone()
-        app.state.conn = conn
-        app.state.seen_conn = true
-        let switched = app.state.conn.active_id != prev_id
-        if (switched) {
-            app.state.host = remote_proto.HostState {}
-            app.state.clipboard = ""
-            app.state.pending_ws = 0
-            app.state.level_drag = .None
-            app.state.pad.cancel(mut app.state.out)
-            app.state.remove_ask = ""
+priv fn App.take_bridge(mut app: App, ev: ui.engine.HostEvent, data: [u8]) -> bool {
+    if (ev.kind != ui.android.EV_EXTERNAL) { return false }
+    app.hear(ev.a, data, ev.t_ns)
+    true
+}
+
+priv fn App.take_platform(mut app: App, ev: ui.engine.HostEvent, data: [u8]) -> bool {
+    if (ev.kind == ui.android.EV_EDGES) {
+        if (ui.android.Edges.decode(data) is .Some(e)) {
+            app.state.top = std.num.max<f32>(e.status.top, e.cutout.top)
+            app.state.bottom = std.num.max<f32>(e.navigation.bottom, e.cutout.bottom)
+            app.state.keyboard_h = std.num.max<f32>(0.0, e.ime.bottom - e.navigation.bottom)
+            app.surface.inner.window.invalidate()
         }
-        let pair_finished = was_pair_busy && !app.state.conn.pair_busy && app.state.conn.pair_error == "" && app.state.conn.paired
-        if ((!was_paired && app.state.conn.paired) || (app.state.adding_pc && (pair_finished || (switched && app.state.conn.paired)))) {
-            app.state.adding_pc = false
-            app.state.switcher_open = false
-            app.state.settings_open = false
-            app.state.manual_open = false
-            app.state.remove_ask = ""
-            app.state.tab = .Trackpad
-        }
-        if (!app.state.conn.paired) {
-            app.state.adding_pc = false
-            app.state.switcher_open = false
-            app.state.settings_open = false
-            app.state.remove_ask = ""
-        }
-        if (!app.state.connected() || app.state.pairing()) {
-            app.state.pad.cancel(mut app.state.out)
-            app.state.pending_ws = 0
-            app.state.level_drag = .None
-        }
+        return true
+    }
+    if (ev.kind == ui.android.EV_IME) {
+        app.state.keyboard_h = std.num.max<f32>(0.0, ev.a.to_f32() / 16.0)
         app.surface.inner.window.invalidate()
+        return true
+    }
+    if (ev.kind == ui.android.EV_TEXT_SCALE) {
+        app.state.look.text_sizes(data)
+        app.state.fields.dress(app.state.look)
+        app.surface.inner.window.invalidate()
+        return true
+    }
+    if (ev.kind == ui.android.EV_ACCESS) {
+        app.reading = app.surface.reader_enabled(ev)
+        if (!app.reading) {
+            app.reader.clear()
+        } else if (ev.b == 0) {
+            app.reader = app.surface.project_reader([])
+        }
+        return true
+    }
+    if (ev.kind == ui.android.EV_EDIT || ev.kind == ui.android.EV_EDITOR_HEIGHT || ev.kind == ui.android.EV_SUBMIT) {
+        app.typed(ev, data)
+        return true
+    }
+    false
+}
+
+priv fn App.take_back(mut app: App, ev: ui.engine.HostEvent) -> bool {
+    if (ev.kind != KEY_EVENT || ev.a != KEY_BACK || !app.state.can_go_back()) { return false }
+    if (app.state.adding_pc) {
+        app.state.adding_pc = false
+        app.state.manual_open = false
+        app.state.out.send_raw(bridge_action_json("clear_pair_error"))
+    } else if (app.state.switcher_open) {
+        app.state.switcher_open = false
+    } else if (app.state.settings_open) {
+        app.state.settings_open = false
+        app.state.remove_ask = ""
+    }
+    app.backed = true
+    app.surface.inner.window.invalidate()
+    true
+}
+
+priv fn App.take_pad(mut app: App, ev: ui.engine.HostEvent) -> bool {
+    if (ev.kind == ui.engine.EV_DOWN) {
+        let x = ev.a.to_f32() / 16.0
+        let y = ev.b.to_f32() / 16.0
+        if (app.state.tab == .Trackpad && !app.state.modal_open()) {
+            if (app.surface.inner.window.rect_of(pad_surface_id()) is .Some(r)) {
+                if (r.contains(x, y)) {
+                    if (app.state.pad.active) {
+                        app.state.pad.cancel(mut app.state.out)
+                    }
+                    app.state.pad.down(x, y, ev.t_ns)
+                    app.surface.inner.window.invalidate()
+                    return true
+                }
+            }
+        }
+        app.state.last_tap_x = x
+        app.state.last_tap_y = y
+    }
+
+    // A moving finger sends and redraws nothing (except hiding the first-use hint).
+    if (ev.kind == ui.engine.EV_MOVE && app.state.pad.active) {
+        let was_used = app.state.pad.used
+        let sens = app.state.prefs.sensitivity.to_f32()
+        app.state.pad.moved_to(ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0, ev.t_ns, sens, mut app.state.out)
+        if (!was_used && app.state.pad.used) {
+            app.surface.inner.window.invalidate()
+        }
+        return true
+    }
+
+    if (ev.kind == ui.engine.EV_UP && app.state.pad.active) {
+        let sens = app.state.prefs.sensitivity.to_f32()
+        app.state.pad.moved_to(ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0, ev.t_ns, sens, mut app.state.out)
+        app.state.pad.up(ev.kind, ev.t_ns, app.state.prefs.haptics, mut app.state.out)
+        app.surface.inner.window.invalidate()
+        return true
+    }
+
+    if ((ev.kind == ui.engine.EV_BLUR || ev.kind == ui.engine.EV_SCROLL || ev.kind == ui.engine.EV_RESIZE) && app.state.pad.active) {
+        app.state.pad.cancel(mut app.state.out)
+        app.surface.inner.window.invalidate()
+    }
+    false
+}
+
+priv fn App.hear(mut app: App, code: i32, data: [u8], now_ns: u64) {
+    let raw = std.text.from_utf8_slice(data) catch { std.Malformed { .. } => return }
+    if (code == SLICE_CONN) {
+        app.hear_conn(raw)
         return
     }
     if (code == SLICE_STATE) {
-        let st = try { std.json.decode<remote_proto.HostState>(raw)? } catch { _ => return }
-        app.state.host = st
-        app.state.pending_ws = 0
-        app.surface.inner.window.invalidate()
+        app.hear_state(raw)
         return
     }
     if (code == SLICE_CLIPBOARD) {
-        let clip = try { std.json.decode<remote_proto.ClipboardPayload>(raw)? } catch { _ => return }
-        // Never log clipboard contents.
-        app.state.clipboard = clip.text
-        app.surface.inner.window.invalidate()
+        app.hear_clipboard(raw)
         return
     }
     if (code == SLICE_PREFS) {
-        let p = try { std.json.decode<remote_proto.PrefsPayload>(raw)? } catch { _ => return }
-        let next_theme = theme_of(p.theme)
-        let hour = p.hour.to_f32()
-        if (next_theme != app.shift.theme) {
-            if (app.shift.go(next_theme, hour, app.state.width * 0.5, app.state.height * 0.5, now_ns, app.state.look.calm)) {
-                app.turning = true
-            }
-        }
-        app.state.prefs = p
-        app.surface.inner.window.invalidate()
+        app.hear_prefs(raw, now_ns)
         return
     }
     if (code == SLICE_MULTI) {
-        let g = try { std.json.decode<remote_proto.MultiGesture>(raw)? } catch { _ => return }
-        if (g.kind == "scroll") {
-            let mult = if (app.state.prefs.natural_scroll) { -1 } else { 1 }
-            app.state.out.send_cmd(remote_proto.RemoteCommand.scroll(g.dx * mult, g.dy * mult))
-        } else if (g.kind == "two_tap") {
-            app.state.out.send_cmd(remote_proto.RemoteCommand.click("right"))
-            app.state.out.buzz("click", app.state.prefs.haptics)
-        } else if (g.kind == "three_swipe" && g.dir != 0) {
-            app.state.out.send_cmd(remote_proto.RemoteCommand.ws_delta(g.dir))
-            app.state.out.buzz("ws", app.state.prefs.haptics)
+        app.hear_multi(raw)
+    }
+}
+
+priv fn App.hear_conn(mut app: App, raw: str) {
+    let conn = std.json.decode<remote_proto.ConnStatus>(raw) catch { std.json.Bad { .. } => return }
+    let was_paired = app.state.conn.paired
+    let was_pair_busy = app.state.conn.pair_busy
+    let prev_id = app.state.conn.active_id.clone()
+    app.state.conn = conn
+    app.state.seen_conn = true
+    let switched = app.state.conn.active_id != prev_id
+    if (switched) {
+        app.state.host = remote_proto.HostState {}
+        app.state.clipboard = ""
+        app.state.pending_ws = 0
+        app.state.level_drag = .None
+        app.state.pad.cancel(mut app.state.out)
+        app.state.remove_ask = ""
+    }
+    let pair_finished = was_pair_busy && !app.state.conn.pair_busy && app.state.conn.pair_error == "" && app.state.conn.paired
+    if ((!was_paired && app.state.conn.paired) || (app.state.adding_pc && (pair_finished || (switched && app.state.conn.paired)))) {
+        app.state.adding_pc = false
+        app.state.switcher_open = false
+        app.state.settings_open = false
+        app.state.manual_open = false
+        app.state.remove_ask = ""
+        app.state.tab = .Trackpad
+    }
+    if (!app.state.conn.paired) {
+        app.state.adding_pc = false
+        app.state.switcher_open = false
+        app.state.settings_open = false
+        app.state.remove_ask = ""
+    }
+    if (!app.state.connected() || app.state.pairing()) {
+        app.state.pad.cancel(mut app.state.out)
+        app.state.pending_ws = 0
+        app.state.level_drag = .None
+    }
+    app.surface.inner.window.invalidate()
+}
+
+priv fn App.hear_state(mut app: App, raw: str) {
+    let st = std.json.decode<remote_proto.HostState>(raw) catch { std.json.Bad { .. } => return }
+    app.state.host = st
+    app.state.pending_ws = 0
+    app.surface.inner.window.invalidate()
+}
+
+priv fn App.hear_clipboard(mut app: App, raw: str) {
+    let clip = std.json.decode<remote_proto.ClipboardPayload>(raw) catch { std.json.Bad { .. } => return }
+    // Never log clipboard contents.
+    app.state.clipboard = clip.text
+    app.surface.inner.window.invalidate()
+}
+
+priv fn App.hear_prefs(mut app: App, raw: str, now_ns: u64) {
+    let p = std.json.decode<remote_proto.PrefsPayload>(raw) catch { std.json.Bad { .. } => return }
+    let next_theme = theme_of(p.theme)
+    let hour = p.hour.to_f32()
+    if (next_theme != app.shift.theme) {
+        if (app.shift.go(next_theme, hour, app.state.width * 0.5, app.state.height * 0.5, now_ns, app.state.look.calm)) {
+            app.turning = true
         }
+    }
+    app.state.prefs = p
+    app.surface.inner.window.invalidate()
+}
+
+priv fn App.hear_multi(mut app: App, raw: str) {
+    let g = std.json.decode<remote_proto.MultiGesture>(raw) catch { std.json.Bad { .. } => return }
+    if (g.kind == "scroll") {
+        let mult = if (app.state.prefs.natural_scroll) { -1 } else { 1 }
+        app.state.out.send_cmd(remote_proto.RemoteCommand.scroll(g.dx * mult, g.dy * mult))
+    } else if (g.kind == "two_tap") {
+        app.state.out.send_cmd(remote_proto.RemoteCommand.click("right"))
+        app.state.out.buzz("click", app.state.prefs.haptics)
+    } else if (g.kind == "three_swipe" && g.dir != 0) {
+        app.state.out.send_cmd(remote_proto.RemoteCommand.ws_delta(g.dir))
+        app.state.out.buzz("ws", app.state.prefs.haptics)
     }
 }
 
