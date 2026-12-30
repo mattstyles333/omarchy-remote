@@ -25,6 +25,17 @@ priv fn load_config() -> DaemonConfig needs { std.sys.Env, std.sys.Fs } {
     }
 }
 
+@derive(Copy)
+priv enum CliAction {
+    Help
+    Version
+    Run {
+        pub_port: u16
+        adm_port: u16
+        use_tunnel: bool
+    }
+}
+
 priv fn print_help() needs { std.sys.Stdio } {
     let text = "omarchy-remoted 0.4.1 - Native Blood PC daemon for Omarchy Remote\n\n"
     let _ = std.sys.Stdio.write_out(std.bytes.of_str(text).view_of()) catch {
@@ -36,83 +47,97 @@ priv fn print_help() needs { std.sys.Stdio } {
     }
 }
 
+priv fn print_version() -> u8 needs { std.sys.Stdio } {
+    let v = "omarchy-remoted 0.4.1\n"
+    let _ = std.sys.Stdio.write_out(std.bytes.of_str(v).view_of()) catch {
+        std.sys.IoError { .. } => return 1,
+    }
+    0
+}
+
+priv fn parse_port_arg(arg: str, current: u16) -> u16 {
+    let p = std.num.parse_u64(arg) catch {
+        std.Malformed { .. } => current.to_u64(),
+        std.Overflow { .. } => current.to_u64(),
+    }
+    if p > 0 && p <= 65535 {
+        p.to_u16()
+    } else {
+        current
+    }
+}
+
+priv fn parse_cli(args: Vec<str>, cfg: DaemonConfig) -> CliAction {
+    let pub_port = cfg.port
+    let adm_port = cfg.admin_port
+    let use_tunnel = cfg.use_opentunnel
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i]
+        if a == "--help" || a == "-h" {
+            return .Help
+        }
+        if a == "--version" || a == "-V" {
+            return .Version
+        }
+        if a == "--no-tunnel" {
+            use_tunnel = false
+            i += 1
+            continue
+        }
+        if a == "--port" && (i + 1) < args.len() {
+            pub_port = parse_port_arg(args[i + 1], pub_port)
+            i += 2
+            continue
+        }
+        if a == "--admin-port" && (i + 1) < args.len() {
+            adm_port = parse_port_arg(args[i + 1], adm_port)
+            i += 2
+            continue
+        }
+        i += 1
+    }
+    .Run { pub_port: pub_port, adm_port: adm_port, use_tunnel: use_tunnel }
+}
+
 pub fn main() -> u8 {
     provide { std.sys.Host, std.os.Libc, FdSys } {
         let cfg = load_config()
-        let pub_port = cfg.port
-        let adm_port = cfg.admin_port
-        let use_tunnel = cfg.use_opentunnel
-
         let args = std.os.args()
-        let i: u64 = 0
-        while i < args.len() {
-            let a = args[i]
-            if a == "--help" || a == "-h" {
+        match parse_cli(args, cfg) {
+            .Help => {
                 print_help()
                 return 0
-            }
-            if a == "--version" || a == "-V" {
-                let v = "omarchy-remoted 0.4.1\n"
-                let _ = std.sys.Stdio.write_out(std.bytes.of_str(v).view_of()) catch {
-                    std.sys.IoError { .. } => return 1,
-                }
-                return 0
-            }
-            if a == "--no-tunnel" {
-                use_tunnel = false
-                i += 1
-                continue
-            }
-            if a == "--port" && (i + 1) < args.len() {
-                let p = std.num.parse_u64(args[i + 1]) catch {
-                    std.Malformed { .. } => pub_port.to_u64(),
-                    std.Overflow { .. } => pub_port.to_u64(),
-                }
-                if p > 0 && p <= 65535 {
-                    pub_port = p.to_u16()
-                }
-                i += 2
-                continue
-            }
-            if a == "--admin-port" && (i + 1) < args.len() {
-                let p = std.num.parse_u64(args[i + 1]) catch {
-                    std.Malformed { .. } => adm_port.to_u64(),
-                    std.Overflow { .. } => adm_port.to_u64(),
-                }
-                if p > 0 && p <= 65535 {
-                    adm_port = p.to_u16()
-                }
-                i += 2
-                continue
-            }
-            i += 1
-        }
+            },
+            .Version => return print_version(),
+            .Run { pub_port, adm_port, use_tunnel } => {
+                let host = hostname()
+                let auth = AuthState.load()
+                let tunnel = TunnelState.init(pub_port, cfg.tunnel_route)
+                let ctrl = ControlState.init(host)
 
-        let host = hostname()
-        let auth = AuthState.load()
-        let tunnel = TunnelState.init(pub_port, cfg.tunnel_route)
-        let ctrl = ControlState.init(host)
+                let srv = Server.bind(pub_port, adm_port) catch {
+                    std.sys.IoError { .. } => {
+                        std.sys.Stdio.eprintln("omarchy-remoted: failed to bind ports")
+                        (move ctrl).close()
+                        return 1
+                    },
+                }
 
-        let srv = Server.bind(pub_port, adm_port) catch {
-            std.sys.IoError { .. } => {
-                std.sys.Stdio.eprintln("omarchy-remoted: failed to bind ports")
+                if use_tunnel {
+                    tunnel.start()
+                }
+
+                while true {
+                    let worked = srv.poll_once(mut auth, mut ctrl, mut tunnel)
+                    if !worked {
+                        sleep_ms(5)
+                    }
+                }
+                srv.close()
                 (move ctrl).close()
-                return 1
+                0
             },
         }
-
-        if use_tunnel {
-            tunnel.start()
-        }
-
-        while true {
-            let worked = srv.poll_once(mut auth, mut ctrl, mut tunnel)
-            if !worked {
-                sleep_ms(5)
-            }
-        }
-        srv.close()
-        (move ctrl).close()
-        0
     }
 }
