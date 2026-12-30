@@ -151,7 +151,11 @@ priv fn App.take(mut app: App, handle: u64, ev: ui.engine.HostEvent, data: [u8])
     }
     if (ev.kind == ui.android.EV_ACCESS) {
         app.reading = app.surface.reader_enabled(ev)
-        app.reader.clear()
+        if (!app.reading) {
+            app.reader.clear()
+        } else if (ev.b == 0) {
+            app.reader = app.surface.project_reader([])
+        }
         return
     }
     if (ev.kind == ui.android.EV_EDIT || ev.kind == ui.android.EV_EDITOR_HEIGHT || ev.kind == ui.android.EV_SUBMIT) {
