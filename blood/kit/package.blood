@@ -1,4 +1,4 @@
-/// `kit`: the one place that knows Opagent Next's three themes. Screens ask it for a `Look` and draw with its parts.
+/// `kit`: the one place that knows Omarchy Remote's three themes. Screens ask it for a `Look` and draw with its parts.
 Package {
     name: "kit"
     caps: []
@@ -10,8 +10,6 @@ Package {
             allow_callbacks: ["blood_ui_live_relayout_cb"]
         },
         Dep { name: "ui.android", source: .Blood, allow_ffi: true },
-        Dep { name: "ui.doc", source: .Blood },
-        Dep { name: "ui.tokens", source: .Blood },
         Dep { name: "motion", source: .Blood },
     ]
 }

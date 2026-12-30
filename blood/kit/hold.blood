@@ -91,36 +91,18 @@ pub fn Hold.on<Msg>(mut h: Hold, step: HoldStep, now_ns: u64, mut cmds: ui.Cmds<
     }
 }
 
-/// The characters in `word`: each takes the font's spacing.
-priv fn letters(word: str) -> f32 {
-    let n: f32 = 0.0
-    let bytes = std.bytes.of_str(word).view_of()
-    for i in 0..bytes.len() { if (bytes[i] & 192u8) != 128u8 { n += 1.0 } }
-    n
-}
-
-/// How tall a hold button `w` wide stands with `label`: more than one line when its words wrap.
-pub fn hold_height<Msg>(mut v: ui.View<Msg>, look: Look, label: str, w: f32) -> f32 {
-    let font = ui.Font { face: look.title.face, ..look.font(.Body, .Center) }
-    let room = std.num.max<f32>(w - 20.0, 1.0)
-    let space = v.measure_text("n n", font) - v.measure_text("nn", font) + font.letter_spacing
-    // Word by word, as they wrap: one that doesn't fit starts a line, and one wider than a line is broken.
-    let lines: f32 = 1.0
-    let used: f32 = 0.0
-    for word in label.split(" ") {
-        let wide = v.measure_text(word, font) + font.letter_spacing * letters(word)
-        if used > 0.0 {
-            if used + space + wide <= room {
-                used += space + wide
-                continue
-            }
-            lines += 1.0
+/// The fill bar of a held button: `full` of it is `done`, with a brighter `front` at the held edge.
+priv fn fill_bar<Msg>(mut v: ui.View<Msg>, tint: ui.Color, h: f32, full: f32, quiet: bool) {
+    if !quiet || full > 0.001 {
+        v.grid("fill", ui.Box { w: .Fill, h: .Fixed { pt: h } }, [.Fr { n: full }, .Fixed { pt: 2.0 }, .Fr { n: 1.0 - full }]) { mut v =>
+            v.decorative()
+            let bar = v.style(ui.Style { bg: .Some(tint.with_alpha(if quiet { 0.09 } else { 0.11 })) })
+            v.rect("done", ui.Box { w: .Fill, h: DEEP, style: bar })
+            let front = v.style(ui.Style { bg: .Some(tint.with_alpha(ui.clamp01(full * 12.0) * if quiet { 0.4 } else { 1.0 })) })
+            v.rect("front", ui.Box { w: .Fill, h: DEEP, style: front })
+            v.spacer("left", .Fill, DEEP)
         }
-        let more = std.num.max<f32>(std.f32.ceil(wide / room) - 1.0, 0.0)
-        lines += more
-        used = wide - more * room
     }
-    std.num.max<f32>(control_h(look, .Body), lines * look.pt(look.body.size) * look.body.line + 20.0)
 }
 
 /// `label` says what holding does, such as "Hold to send". `item` numbers what it acts on, so a
@@ -162,16 +144,7 @@ pub fn hold_button<Msg>(mut v: ui.View<Msg>, look: Look, key: str, label: str, i
         v.springs.pref = pref
         let full = if on { ran } else if fired { std.num.max<f32>(fell, ui.clamp01(1.0 - gone)) } else { fell }
         // A quiet one draws no fill at rest: an empty share of the grid still painted the whole button.
-        if !quiet || full > 0.001 {
-            v.grid("fill", ui.Box { w: .Fill, h: .Fixed { pt: h } }, [.Fr { n: full }, .Fixed { pt: 2.0 }, .Fr { n: 1.0 - full }]) { mut v =>
-                v.decorative()
-                let bar = v.style(ui.Style { bg: .Some(tint.with_alpha(if quiet { 0.09 } else { 0.11 })) })
-                v.rect("done", ui.Box { w: .Fill, h: DEEP, style: bar })
-                let front = v.style(ui.Style { bg: .Some(tint.with_alpha(ui.clamp01(full * 12.0) * if quiet { 0.4 } else { 1.0 })) })
-                v.rect("front", ui.Box { w: .Fill, h: DEEP, style: front })
-                v.spacer("left", .Fill, DEEP)
-            }
-        }
+        fill_bar(mut v, tint, h, full, quiet)
         press_target(mut v, look, if said == "" { label.clone() } else { said.clone() }, 0.0, look.corner_control, send(.Tap { id, item }))
         v.on_drag() { ev =>
             match ev.kind {

@@ -7,7 +7,7 @@ pub enum Theme { Signal, Land, Glass }
 
 /// What a piece of text is for.
 @derive(Eq, Show, Copy)
-pub enum Role { Display, Title, Body, Meta, Number }
+pub enum Role { Title, Body, Meta, Number }
 
 /// What a colour means, the same in every theme: `Accent` asks for you, `Live` is working, `Fail` has failed.
 @derive(Eq, Show, Copy)
@@ -35,7 +35,6 @@ pub struct Look {
     gap: f32
     page_pad: f32
     // Type.
-    display: Type
     title: Type
     body: Type
     meta: Type
@@ -118,7 +117,6 @@ pub fn Look.pt(l: Look, sp: f32) -> f32 {
 @budget(max_heap_allocs: 0)
 pub fn Look.type_of(l: Look, role: Role) -> Type {
     match role {
-        .Display => l.display
         .Title => l.title
         .Body => l.body
         .Meta => l.meta
@@ -130,12 +128,11 @@ pub fn Look.type_of(l: Look, role: Role) -> Type {
 @budget(max_heap_allocs: 0)
 pub fn Look.font(l: Look, role: Role, align: ui.TextAlign = .Left) -> ui.Font {
     let t = l.type_of(role)
-    // A clock is large already, and would leave the screen at twice its size.
-    let size = if role is .Display { std.num.min<f32>(l.pt(t.size), t.size * 1.1) } else { l.pt(t.size) }
+    let size = l.pt(t.size)
     ui.Font {
         line_height: size * t.line
         letter_spacing: size * t.tracking
-        tabular_digits: role is .Display | .Number
+        tabular_digits: role is .Number
         ..ui.Font.aligned(size, t.face, align)
     }
 }
@@ -180,7 +177,6 @@ priv fn signal() -> Look {
         accent: rgb(0xFF8A3D), live: rgb(0x5EDB8A), fail: rgb(0xFF8484)
         panel: rgb(0x0A0C0E, 0.96), edge: rgb(0xF3EADC, 0.24)
         corner_panel: 6.0, corner_control: 6.0, gap: 12.0, page_pad: 20.0
-        display: Type { face: SIGNAL_LIGHT, size: 72.0, line: 1.0, tracking: -0.05 }
         title: Type { face: SIGNAL_STRONG, size: 21.0, line: 1.25, tracking: -0.01 }
         body: Type { face: SIGNAL_PLAIN, size: 15.0, line: 1.4, tracking: -0.01 }
         meta: Type { face: SIGNAL_PLAIN, size: 12.5, line: 1.35, tracking: 0.0 }
@@ -200,7 +196,6 @@ priv fn land(hour: f32) -> Look {
         ground, ink: rgb(0xFFFFFF), soft: rgb(0xD9DFE4), accent, live: rgb(0x9BEFAD), fail: rgb(0xFFC2BA)
         panel, edge: rgb(0xFFFFFF, 0.0)
         corner_panel: 28.0, corner_control: 24.0, gap: 18.0, page_pad: 24.0
-        display: Type { face: LAND_LIGHT, size: 100.0, line: 1.0, tracking: -0.025 }
         title: Type { face: LAND_STRONG, size: 25.0, line: 1.25, tracking: 0.0 }
         body: Type { face: LAND_PLAIN, size: 17.5, line: 1.35, tracking: 0.0 }
         meta: Type { face: LAND_PLAIN, size: 14.5, line: 1.35, tracking: 0.005 }
@@ -220,7 +215,6 @@ priv fn glass(hour: f32) -> Look {
         live: rgb(0x7DF0A2), fail: rgb(0xFFAEB7)
         panel: rgb(0x0C0E16, 0.93), edge: rgb(0xFFFFFF, 0.08)
         corner_panel: 22.0, corner_control: 18.0, gap: 14.0, page_pad: 20.0
-        display: Type { face: GLASS_PLAIN, size: 84.0, line: 1.0, tracking: -0.03 }
         title: Type { face: GLASS_MEDIUM, size: 23.0, line: 1.3, tracking: -0.005 }
         body: Type { face: GLASS_PLAIN, size: 16.5, line: 1.35, tracking: 0.005 }
         meta: Type { face: GLASS_PLAIN, size: 13.5, line: 1.35, tracking: 0.01 }

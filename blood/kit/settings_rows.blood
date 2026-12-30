@@ -30,107 +30,6 @@ pub fn switch_row<Msg>(mut v: ui.View<Msg>, look: Look, key: str, s: Setting, on
     }
 }
 
-/// A name with what is so now under it, such as a group and its state. Pressing it does one thing.
-pub fn value_row<Msg>(mut v: ui.View<Msg>, look: Look, key: str, s: Setting, move msg: Msg) {
-    if s.disabled {
-        v.row(key, ui.Box { min_h: TOUCH + 8.0, align: .Center, pad: pads(0.0, 8.0) }) { mut v => words(mut v, look, s, s.state) }
-        return
-    }
-    row(mut v, look, key, spoken(s.label, s.help, s.state), move msg) { mut v => words(mut v, look, s, s.state) }
-}
-
-/// Something to do: a button with its help line under it.
-pub fn action_row<Msg>(mut v: ui.View<Msg>, look: Look, key: str, s: Setting, move msg: Msg) {
-    v.col(key, ui.Box { gap: 6.0, pad: pads(0.0, 8.0) }) { mut v =>
-        if s.disabled {
-            words(mut v, look, s, if s.state != "" { s.state.clone() } else { "Not available now" })
-        } else {
-            wide_button(mut v, look, "do", s.label, .Quiet, move msg)
-            if s.help != "" { text(mut v, look, "help", .Meta, s.help, .Soft) }
-            if s.state != "" { text(mut v, look, "state", .Meta, s.state, if s.waiting { .Accent } else { .Soft }) }
-        }
-    }
-}
-
-/// Something to take away, which must be held. It is as quiet as any other button: taking away is never what the page
-/// asks for. `said` is its screen reader name, with what it acts on. `hold_button`'s rules apply: give `hold` from the
-/// screen's state, pass every step to `Hold.on`, and act only on the item it gives back.
-pub fn held_row<Msg>(mut v: ui.View<Msg>, look: Look, key: str, label: str, said: str, item: u64, hold: Hold, send: |HoldStep| -> Msg from {}) {
-    // Fainter than the buttons above it: what takes a connection away is not the thing to reach for.
-    v.col(key, ui.Box { style: v.style(ui.Style { opacity: 0.7 }) }) { mut v =>
-        hold_button(mut v, look, "hold", label, item, hold, send, true, said)
-    }
-}
-
-/// The one large sentence of a page: what is so now. It wraps, so it is never cut. `more` says a little more under it.
-pub fn headline<Msg>(mut v: ui.View<Msg>, look: Look, key: str, words: str, more: str = "") {
-    let font = look.font(.Title)
-    // With large words the sentence is already as large as a page can carry.
-    let by: f32 = if look.pt(look.title.size) > look.title.size * 1.4 { 1.0 } else { 1.35 }
-    let large = ui.Font {
-        size_pt: font.size_pt * by, line_height: font.line_height * by, letter_spacing: font.letter_spacing * by, ..font
-    }
-    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 6.0, pad: pads(0.0, 4.0) }) { mut v =>
-        v.text_box("line", words, .Fill, .Hug, v.style(ui.Style { color: .Some(look.ink), font: large }))
-        v.describe_heading()
-        if more != "" { text(mut v, look, "more", .Body, more, .Soft) }
-    }
-}
-
-/// The name of a group of rows, set apart by room and a faint line.
-pub fn section<Msg>(mut v: ui.View<Msg>, look: Look, key: str, name: str, about: str = "") {
-    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets { top: look.gap } }) { mut v =>
-        divider(mut v, look, "line")
-        text(mut v, look, "name", .Body, name, .Soft)
-        v.describe_heading()
-        if about != "" { text(mut v, look, "about", .Meta, about, .Soft) }
-    }
-}
-
-/// The question, the thing that does it and the way out, under the row that asked.
-pub fn confirm_block<Msg>(mut v: ui.View<Msg>, look: Look, key: str, question: str, yes: str, move msg: Msg, move no: Msg) {
-    v.col(key, ui.Box { gap: 8.0, pad: ui.Insets { top: 4.0, bottom: 12.0 } }) { mut v =>
-        text(mut v, look, "question", .Body, question, .Accent)
-        wide_button(mut v, look, "yes", yes, .Filled, move msg)
-        wide_button(mut v, look, "no", "Cancel", .Quiet, move no)
-    }
-}
-
-/// A `button` whose words wrap, so none is cut at any text size or in any width. `said` is its screen reader name when
-/// that says more than the words, such as what "Allow" allows. `chosen` draws it as a choice that is taken. A `locked`
-/// one can't be pressed, and still says its name. `h` is `.Fill` where buttons side by side must stand equally tall.
-pub fn wide_button<Msg>(mut v: ui.View<Msg>, look: Look, key: str, label: str, weight: Weight, move msg: Msg, said: str = "", w: ui.Sizing = .Fill, chosen: bool = false, locked: bool = false, h: ui.Sizing = .Hug) {
-    let id = hit_id(v, key)
-    let tall = std.num.max<f32>(TOUCH, look.pt(look.body.size) * look.body.line + 22.0)
-    let name = if said == "" { label.clone() } else { said.clone() }
-    v.stack(key, ui.Box { w, h, min_h: tall, style: v.style(ui.Style { opacity: if locked { 0.45 } else { 1.0 } }) }) { mut v =>
-        let press = held(mut v, look, id)
-        if locked {
-            // Unseen words, so that a screen reader still hears what is chosen.
-            v.text_box("name", name, .Fill, .Fill, v.style(ui.Style { color: .Some(ui.Color.clear()), font: ui.Font.sized(1.0, look.body.face) }))
-        } else {
-            press_target(mut v, look, name, 0.0, look.corner_control, move msg)
-        }
-        let f = fill_of(look, weight, press)
-        let shape = v.style(ui.Style {
-            bg: .Some(if chosen { look.ink } else { f.bg })
-            border_w: 1.0
-            border: .Some(if chosen { look.ink } else if weight is .Filled { f.edge } else { look.ink.with_alpha(0.3) })
-            radius: look.corner_control
-            scale: give(mut v, look, id, press)
-            focus_for: id
-        })
-        v.row("middle", ui.Box { w: .Fill, h, min_h: tall, align: .Center, pad: pads(10.0, 10.0), style: shape }) { mut v =>
-            let ink = if chosen { look.ground } else { f.ink.scale_alpha(f.words) }
-            let words = ui.Style { color: .Some(ink), font: ui.Font { face: look.title.face, ..look.font(.Body, .Center) } }
-            v.text_box("label", label, .Fill, .Hug, v.style(words))
-            v.decorative()
-        }
-        v.decorative()
-    }
-}
-
-
 /// "Saving…", why a press was refused, or what a press did. Nothing for "".
 pub fn notice_line<Msg>(mut v: ui.View<Msg>, look: Look, key: str, line: str, tone: Tone = .Ink) {
     if line == "" { return }
@@ -265,11 +164,4 @@ priv fn prism(mut c: ui.canvas.Ctx, l: Look, w: f32, h: f32) {
     c.line(top, left, edge)
     c.line(left, right, edge)
     c.line(right, top, edge)
-}
-
-/// The ground under a whole page of words, to every edge of the screen, so that every tone reads at 4.5:1 or better over
-/// any sky at any hour.
-pub fn page_ground<Msg>(mut v: ui.View<Msg>, look: Look, key: str) {
-    v.rect(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(look.panel) }) })
-    v.decorative()
 }
