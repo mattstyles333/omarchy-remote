@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-BLOOD="${BLOOD:-$HOME/.blood/toolchains/v0.0.28/blood}"
+BLOOD="${BLOOD:-$HOME/.blood/toolchains/v0.0.30/blood}"
 if [ ! -x "$BLOOD" ]; then
     BLOOD="$(command -v blood || true)"
     if [ -z "$BLOOD" ] || [ ! -x "$BLOOD" ]; then

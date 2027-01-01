@@ -90,8 +90,8 @@ pub fn Fields.add(
     mut f: Fields,
     name: str,
     placeholder: str,
-    keyboard: ui.android.Keyboard,
-    action: ui.android.ReturnKey,
+    keyboard: ui.Keyboard,
+    action: ui.ReturnKey,
     docked: bool
 ) {
     f.all.push(Field {
