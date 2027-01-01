@@ -114,7 +114,7 @@ done
 ARCH="$(uname -m)"
 if [[ "${FORCE_BUILD}" -eq 1 ]]; then
   if [[ -x "${REPO_DIR}/tools/blood.sh" && -f "${REPO_DIR}/blood/workspace.blood" ]]; then
-    if [[ -z "${BLOOD:-}" ]] && ! command -v blood >/dev/null 2>&1 && [[ ! -x "${HOME}/.blood/toolchains/v0.0.28/blood" ]]; then
+    if [[ -z "${BLOOD:-}" ]] && ! command -v blood >/dev/null 2>&1 && [[ ! -x "${HOME}/.blood/toolchains/v0.0.30/blood" ]]; then
       echo "error: blood compiler not found for building on ${ARCH}; install blood or use an x86_64 prebuilt binary" >&2
       exit 1
     fi

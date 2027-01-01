@@ -6,7 +6,7 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
-val bloodVersion = "0.0.28"
+val bloodVersion = "0.0.30"
 val remoteNdk = "30.0.16248370"
 
 val releaseSigningProps = Properties().apply {
